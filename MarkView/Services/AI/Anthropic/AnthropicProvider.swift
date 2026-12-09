@@ -39,6 +39,7 @@ final class AnthropicProvider: AIProvider {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    guard images.isEmpty else { throw AIProviderError.unsupportedImages(provider: providerType) }
                     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
                     request.httpMethod = "POST"
                     configure(&request, apiKey: apiKey)

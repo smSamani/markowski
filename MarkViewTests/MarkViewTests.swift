@@ -200,6 +200,21 @@ final class MarkViewTests: XCTestCase {
         XCTAssertEqual(messages.last?["content"], "Follow up\n\nNew question")
     }
 
+    func testAnthropicRejectsAnUnsupportedCurrentImageBeforeMakingARequest() async {
+        let image = AIImageAttachment(fileName: "fixture", mimeType: "image/png", data: Data([1]),
+                                      pixelSize: .zero, thumbnail: nil)
+        let stream = AnthropicProvider().streamResponse(prompt: "", documentText: "", selectedText: nil,
+            documentType: "md", history: [], images: [image], blockListing: nil,
+            model: AIModel(id: "fixture", displayName: "fixture", provider: .anthropic),
+            apiKey: "", maxOutputTokens: nil, reasoningEffort: nil)
+        do {
+            for try await _ in stream { XCTFail("Unexpected response") }
+            XCTFail("Unsupported image accepted")
+        } catch AIProviderError.unsupportedImages(let provider) {
+            XCTAssertEqual(provider, .anthropic)
+        } catch { XCTFail("Unexpected error: \(error)") }
+    }
+
     @MainActor
     func testApplicationMenuRegistersEachUtilityCommandOnce() throws {
         let main = try XCTUnwrap(NSApp.mainMenu)

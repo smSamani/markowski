@@ -28,9 +28,12 @@ protocol AIProvider {
 enum AIProviderError: LocalizedError {
     case httpStatus(provider: AIProviderType, code: Int, detail: String?)
     case emptyResponse(provider: AIProviderType)
+    case unsupportedImages(provider: AIProviderType)
 
     var errorDescription: String? {
         switch self {
+        case .unsupportedImages(let provider):
+            return "Image input is unavailable for \(provider.shortDisplayName) in Markowski. Choose an image-capable model or send text."
         case .emptyResponse(let provider):
             return "\(provider.shortDisplayName) returned an empty response. Try again or choose another model."
         case .httpStatus(let provider, let code, let detail):
