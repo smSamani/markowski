@@ -28,7 +28,7 @@ final class MockAIProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let producer = Task {
                 do {
                     let lowerPrompt = prompt.lowercased()
                     let isEdit = lowerPrompt.contains("make")
@@ -82,6 +82,7 @@ final class MockAIProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
 }

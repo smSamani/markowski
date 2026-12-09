@@ -46,6 +46,7 @@ struct DocumentView: View {
     @State private var refreshTrigger = UUID()
     @State private var dragStartWidth: Double?
     @State private var formatDragStartWidth: Double?
+    @State private var proposalConflict: String?
     @State private var formatNotice: String?
     @State private var formatNoticeToken = UUID()
     /// The text we last knew was on disk, for telling our own autosave apart
@@ -146,12 +147,8 @@ struct DocumentView: View {
                         fileExtension: fileExtension,
                         externalSelectedText: selectedText,
                         selectionRequest: selectionRequest,
-                        onApplyEdit: { updatedText in
-                            applyEditWithUndo(updatedText)
-                        },
-                        onUndoLastEdit: {
-                            undoLastEdit()
-                        },
+                        onApplyProposal: applyProposal,
+                        onRevertProposal: revertProposal,
                         onNavigateToLocation: { location in
                             navigator.navigateToLocation(
                                 location,
@@ -263,6 +260,14 @@ struct DocumentView: View {
                 }
                 .help("Markowski (⌘⌥A)")
             }
+        }
+        .alert("Document change paused", isPresented: Binding(
+            get: { proposalConflict != nil },
+            set: { if !$0 { proposalConflict = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(proposalConflict ?? "")
         }
         .background(keyboardShortcuts)
         .background(MarkViewWindowConfigurator())
@@ -397,14 +402,13 @@ struct DocumentView: View {
                         if let proposal = aiService.activeProposal, proposal.status == .pending {
                             AIDiffView(
                                 summary: proposal.summary,
-                                originalText: document.text,
+                                originalText: proposal.originalDocument ?? document.text,
                                 proposedText: proposal.updatedDocument,
                                 onAccept: {
-                                    applyEditWithUndo(proposal.updatedDocument)
-                                    aiService.markProposalApplied(proposal)
+                                    applyProposal(proposal)
                                 },
                                 onReject: {
-                                    aiService.discardProposal()
+                                    aiService.discardProposal(proposal)
                                 }
                             )
                             .padding(12)
@@ -713,10 +717,47 @@ struct DocumentView: View {
         return "\(base) diagram.\(format.fileExtension)"
     }
 
+    private func applyProposal(_ proposal: AIEditProposal) {
+        guard canChangeDocument(for: proposal) else { return }
+        let before = document.text
+        switch proposal.textToApply(onto: before) {
+        case .merged(let merged):
+            if !merged.utf8.elementsEqual(before.utf8) { applyEditWithUndo(merged) }
+            aiService.markProposalApplied(proposal, before: before, after: merged)
+        case .conflict:
+            proposalConflict = "Your edits overlap this proposal. Ask for a new proposal based on the current text."
+        }
+    }
+
+    private func revertProposal(_ proposal: AIEditProposal) {
+        guard canChangeDocument(for: proposal) else { return }
+        switch proposal.textToRevert(from: document.text) {
+        case .merged(let merged):
+            if !merged.utf8.elementsEqual(document.text.utf8) { applyEditWithUndo(merged) }
+            aiService.markProposalReverted(proposal)
+        case .conflict:
+            proposalConflict = "Newer edits overlap this change. Review them in Source before reverting."
+        }
+    }
+
+    private func canChangeDocument(for proposal: AIEditProposal) -> Bool {
+        guard aiService.owns(proposal, fileURL: fileURL) else {
+            proposalConflict = proposal.sourceDocumentID == nil
+                ? "This older proposal has no linked document. Request it again in this document."
+                : "This proposal belongs to another document. Open the original file or request a new edit here."
+            return false
+        }
+        proposalConflict = DocumentSafetyService.diskConflict(currentText: document.text,
+            fileURL: fileURL, lastSyncedText: lastSyncedText)
+        return proposalConflict == nil
+    }
+
     private func reviewProposal(_ proposal: AIEditProposal) {
+        aiService.activeProposal = proposal
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
             viewMode = .source
         }
+        guard aiService.owns(proposal, fileURL: fileURL) else { return }
         let firstChangedLine = DiffEngine.firstChangedLine(original: document.text, modified: proposal.updatedDocument)
         navigator.scrollSourceToLine(firstChangedLine)
     }
@@ -1107,10 +1148,6 @@ struct DocumentView: View {
         document.text = newText
     }
 
-    private func undoLastEdit() {
-        guard undoManager?.canUndo == true else { return }
-        undoManager?.undo()
-    }
 }
 
 private struct InspectorResizeHandle: View {

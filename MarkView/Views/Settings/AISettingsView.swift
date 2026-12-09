@@ -586,7 +586,12 @@ struct AISettingsView: View {
 
     private func removeKey() {
         let provider = selectedProvider
-        try? KeychainService.shared.deleteKey(forAccount: provider.keychainAccount)
+        do {
+            try KeychainService.shared.deleteKey(forAccount: provider.keychainAccount)
+        } catch {
+            statusByProvider[provider] = "Remove failed: \(error.localizedDescription)"
+            return
+        }
         configuredProviders.remove(provider)
         editingProviders.remove(provider)
         keyDraft = ""

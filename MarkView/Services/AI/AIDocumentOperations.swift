@@ -9,6 +9,8 @@ import Foundation
 struct AIBlockHandles {
     private let byHandle: [String: UUID]
     private let byID: [UUID: String]
+    /// The last block of the document, for "insert at the end".
+    let lastID: UUID?
 
     init(document: RichDocument) {
         var byHandle: [String: UUID] = [:]
@@ -21,6 +23,7 @@ struct AIBlockHandles {
         }
         self.byHandle = byHandle
         self.byID = byID
+        self.lastID = document.blocks.last?.id
     }
 
     func id(for handle: String) -> UUID? {
@@ -36,7 +39,10 @@ enum AIOperationError: LocalizedError, Equatable {
     case unknownHandle(String)
     case unknownOperation(String)
     case missingField(operation: String, field: String)
+    case headerRow
     case empty
+    case selectionNotUnique
+    case outsideSelection
 
     var errorDescription: String? {
         switch self {
@@ -46,6 +52,12 @@ enum AIOperationError: LocalizedError, Equatable {
             return "The assistant asked for “\(name)”, which isn’t something this document can do."
         case .missingField(let operation, let field):
             return "The assistant’s “\(operation)” was missing “\(field)”."
+        case .headerRow:
+            return "The assistant tried to delete a table's header row, which every table needs."
+        case .selectionNotUnique:
+            return "Select a unique passage in Source and request the edit again."
+        case .outsideSelection:
+            return "The proposed edit also changes text outside your selection. Request a smaller edit or remove the selection to edit the document."
         case .empty:
             return "The assistant proposed no changes."
         }
@@ -58,6 +70,44 @@ enum AIOperationError: LocalizedError, Equatable {
 /// one operation against one block, not a regenerated copy of the file. Nothing
 /// outside the addressed blocks can change, because nothing else is described.
 enum AIDocumentOperations {
+
+    /// Extract only the replacement between the unchanged source boundaries.
+    /// Block operations can normalize unrelated Markdown during serialization;
+    /// in that case compare the two serialized versions, then splice into the
+    /// author's original bytes. A legacy full rewrite has no such baseline.
+    static func respectingSelection(_ selection: String?, original: String,
+                                    proposed: String, serializedBase: String? = nil) throws -> String {
+        guard let selection, !selection.isEmpty else { return proposed }
+        let needle = Data(selection.utf8)
+        let source = Data(original.utf8)
+        let result = Data(proposed.utf8)
+
+        func uniqueRange(in bytes: Data) -> Range<Int>? {
+            guard let first = bytes.range(of: needle),
+                  first == bytes.range(of: needle, options: .backwards) else { return nil }
+            return first
+        }
+        guard let target = uniqueRange(in: source) else { throw AIOperationError.selectionNotUnique }
+
+        func replacement(in base: Data, at range: Range<Int>) -> Data? {
+            let head = base[..<range.lowerBound]
+            let tail = base[range.upperBound...]
+            guard result.count >= head.count + tail.count,
+                  result.starts(with: head), result.suffix(tail.count).elementsEqual(tail) else { return nil }
+            return result[head.count..<(result.count - tail.count)]
+        }
+
+        if replacement(in: source, at: target) != nil { return proposed }
+        if let serializedBase {
+            let base = Data(serializedBase.utf8)
+            if let range = uniqueRange(in: base), let edit = replacement(in: base, at: range) {
+                var preserved = source
+                preserved.replaceSubrange(target, with: edit)
+                return String(decoding: preserved, as: UTF8.self)
+            }
+        }
+        throw AIOperationError.outsideSelection
+    }
 
     /// Renders the document for the prompt with a handle above each block, so
     /// the model can see exactly what it is allowed to address.
@@ -73,11 +123,33 @@ enum AIDocumentOperations {
         }.joined(separator: "\n\n")
     }
 
+    /// Where the next insertion "after" a block should really land, so a batch
+    /// reads in the order the model wrote it.
+    ///
+    /// Without this, two separate `insertBlock` operations after `b2` came out
+    /// reversed (each one lands directly after `b2`, in front of the last), and
+    /// an insertion after a block that a `replaceBlock` had expanded into
+    /// several blocks landed in the middle of the replacement.
+    struct InsertionCursor {
+        private var tails: [UUID: UUID] = [:]
+        private var topTail: UUID?
+
+        func start(after anchor: UUID?) -> UUID? {
+            guard let anchor else { return topTail }
+            return tails[anchor] ?? anchor
+        }
+
+        mutating func advance(anchor: UUID?, to last: UUID) {
+            if let anchor { tails[anchor] = last } else { topTail = last }
+        }
+    }
+
     static func decode(
         _ raw: [[String: Any]],
         handles: AIBlockHandles
     ) throws -> [DocumentOperation] {
-        let operations = try raw.flatMap { try decode($0, handles: handles) }
+        var cursor = InsertionCursor()
+        let operations = try raw.flatMap { try decode($0, handles: handles, cursor: &cursor) }
         guard !operations.isEmpty else { throw AIOperationError.empty }
         return operations
     }
@@ -85,6 +157,15 @@ enum AIDocumentOperations {
     static func decode(
         _ raw: [String: Any],
         handles: AIBlockHandles
+    ) throws -> [DocumentOperation] {
+        var cursor = InsertionCursor()
+        return try decode(raw, handles: handles, cursor: &cursor)
+    }
+
+    private static func decode(
+        _ raw: [String: Any],
+        handles: AIBlockHandles,
+        cursor: inout InsertionCursor
     ) throws -> [DocumentOperation] {
         guard let name = (raw["op"] as? String ?? raw["operation"] as? String)?
             .trimmingCharacters(in: .whitespaces) else {
@@ -117,7 +198,16 @@ enum AIDocumentOperations {
         switch name.lowercased() {
         case "replaceblock", "replace", "rewriteblock":
             let blocks = MarkdownDocumentParser.parse(try markdown()).blocks
-            return [.replaceBlock(try blockID(), with: blocks)]
+            guard !blocks.isEmpty else {
+                throw AIOperationError.missingField(operation: name, field: "markdown")
+            }
+            let id = try blockID()
+            // The first replacement block keeps `id`; anything inserted "after"
+            // this block later in the batch belongs after the whole replacement.
+            if blocks.count > 1, let last = blocks.last?.id {
+                cursor.advance(anchor: id, to: last)
+            }
+            return [.replaceBlock(id, with: blocks)]
 
         case "insertblock", "insert", "insertblocks", "createdocument", "setdocument":
             let blocks = MarkdownDocumentParser.parse(try markdown()).blocks
@@ -128,18 +218,35 @@ enum AIDocumentOperations {
                 throw AIOperationError.unknownOperation(name)
             }
             // "after" is optional: absent means the top of the document.
-            let after = (raw["after"] as? String).flatMap { handles.id(for: $0) }
-            if raw["after"] is String, after == nil {
-                throw AIOperationError.unknownHandle(raw["after"] as? String ?? "")
+            // "end" (or "last"/"bottom") means after the last block — models
+            // asked to append a section reach for that, not for a handle.
+            if raw["after"] != nil && !(raw["after"] is String) {
+                throw AIOperationError.missingField(operation: name, field: "after")
+            }
+            let afterName = (raw["after"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased()
+            let anchor: UUID?
+            if let afterName, ["end", "last", "bottom"].contains(afterName) {
+                anchor = handles.lastID
+            } else if let afterName {
+                guard let id = handles.id(for: afterName) else {
+                    throw AIOperationError.unknownHandle(raw["after"] as? String ?? "")
+                }
+                anchor = id
+            } else {
+                anchor = nil
             }
             // One model operation may contain a complete multi-block Markdown
             // document. Expand it without dropping blocks and chain each
             // insertion after the previous new block so source order survives.
-            var previous = after
-            return blocks.map { block in
+            var previous = cursor.start(after: anchor)
+            let operations: [DocumentOperation] = blocks.map { block in
                 defer { previous = block.id }
                 return .insertBlock(block, after: previous)
             }
+            if let last = blocks.last?.id {
+                cursor.advance(anchor: anchor, to: last)
+            }
+            return operations
 
         case "deleteblock", "delete":
             return [.deleteBlock(try blockID())]
@@ -169,11 +276,18 @@ enum AIDocumentOperations {
                 content: content
             )]
 
+        // The prompt numbers rows the way people read a table — the header is
+        // row 0 — and `setCell` follows that. The document model counts body
+        // rows only, so convert here; passing the number through deleted the
+        // row *below* the one the model meant.
         case "inserttablerow", "addrow":
-            return [.insertTableRow(block: try blockID(), at: try integer("at"))]
+            let at = try integer("at")
+            return [.insertTableRow(block: try blockID(), at: at > 0 ? at - 1 : 0)]
 
         case "deletetablerow", "deleterow":
-            return [.deleteTableRow(block: try blockID(), at: try integer("at"))]
+            let at = try integer("at")
+            guard at > 0 else { throw AIOperationError.headerRow }
+            return [.deleteTableRow(block: try blockID(), at: at - 1)]
 
         case "inserttablecolumn", "addcolumn":
             return [.insertTableColumn(block: try blockID(), at: try integer("at"))]
@@ -249,8 +363,9 @@ enum AIDocumentOperations {
         case .moveBlock(let id, let index): return "Move \(label(id)) to position \(index + 1)"
         case .setCell(let id, let row, let column, _):
             return "Set row \(row + 1), column \(column + 1) of \(label(id))"
-        case .insertTableRow(let id, _): return "Add a row to \(label(id))"
-        case .deleteTableRow(let id, _): return "Delete a row from \(label(id))"
+        // `at` counts body rows; the header is row 1 to a reader.
+        case .insertTableRow(let id, let at): return "Add a row at row \(at + 2) of \(label(id))"
+        case .deleteTableRow(let id, let at): return "Delete row \(at + 2) of \(label(id))"
         case .insertTableColumn(let id, _): return "Add a column to \(label(id))"
         case .deleteTableColumn(let id, _): return "Delete a column from \(label(id))"
         case .setColumnAlignment(let id, let column, let alignment):

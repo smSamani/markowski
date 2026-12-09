@@ -156,8 +156,8 @@ struct AIAssistantSidebar: View {
 
     var externalSelectedText: String?
     var selectionRequest: PreviewSelectionRequest?
-    var onApplyEdit: ((String) -> Void)?
-    var onUndoLastEdit: (() -> Void)?
+    let onApplyProposal: (AIEditProposal) -> Void
+    let onRevertProposal: (AIEditProposal) -> Void
     var onNavigateToLocation: ((DocumentLocation) -> Void)?
     var onReviewEdit: ((AIEditProposal) -> Void)?
 
@@ -167,7 +167,6 @@ struct AIAssistantSidebar: View {
     @State private var lastPrompt = ""
     @State private var pinnedContext: PromptContext?
     @State private var composerFocusToken: UUID?
-    @State private var conflictError: String?
     @State private var isModelPickerPresented = false
     @State private var modelSearchQuery = ""
     @State private var attachments: [ComposerAttachment] = []
@@ -223,19 +222,6 @@ struct AIAssistantSidebar: View {
             reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.58),
             value: hasStartedConversation
         )
-        .alert("File changed", isPresented: Binding(
-            get: { conflictError != nil },
-            set: { if !$0 { conflictError = nil } }
-        )) {
-            Button("Apply Anyway") {
-                if let proposal = aiService.activeProposal {
-                    forceApplyProposal(proposal)
-                }
-            }
-            Button("Cancel", role: .cancel) { conflictError = nil }
-        } message: {
-            Text(conflictError ?? "The file changed while this proposal was being prepared.")
-        }
         .sheet(item: $editingPastedItem) { item in
             PastedTextEditorSheet(
                 title: item.title,
@@ -960,7 +946,7 @@ struct AIAssistantSidebar: View {
             Button("Review") { onReviewEdit?(proposal) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            Button("Apply") { applyProposal(proposal) }
+            Button("Apply") { onApplyProposal(proposal) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
@@ -1513,9 +1499,7 @@ struct AIAssistantSidebar: View {
     }
 
     private func editProposalCard(_ proposal: AIEditProposal) -> some View {
-        let diff = DiffEngine.computeDiff(original: documentText, modified: proposal.updatedDocument)
-
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Image(systemName: proposalStatusSymbol(proposal.status))
                     .foregroundStyle(proposal.status == .applied ? .green : MarkViewDesign.accent)
@@ -1525,6 +1509,7 @@ struct AIAssistantSidebar: View {
             }
 
             if proposal.status == .pending {
+                let diff = DiffEngine.computeDiff(original: proposal.originalDocument ?? documentText, modified: proposal.updatedDocument)
                 Text(proposal.summary)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
@@ -1566,10 +1551,10 @@ struct AIAssistantSidebar: View {
                     Button("Review Changes") { onReviewEdit?(proposal) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("Discard") { aiService.discardProposal() }
+                    Button("Discard") { aiService.discardProposal(proposal) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("Apply") { applyProposal(proposal) }
+                    Button("Apply") { onApplyProposal(proposal) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                 }
@@ -1579,20 +1564,11 @@ struct AIAssistantSidebar: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
-                if proposal.status == .applied && proposal.id == latestAppliedProposalID {
+                if proposal.status == .applied && proposal.originalDocument != nil && proposal.id == latestAppliedProposalID {
                     HStack(spacing: 8) {
                         Spacer()
                         Button {
-                            onUndoLastEdit?()
-                            aiService.markProposalReverted(proposal)
-                        } label: {
-                            Label("Undo", systemImage: "arrow.uturn.backward")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button {
-                            revertProposal(proposal)
+                            onRevertProposal(proposal)
                         } label: {
                             Label("Revert", systemImage: "arrow.counterclockwise")
                         }
@@ -1651,12 +1627,6 @@ struct AIAssistantSidebar: View {
         case .discarded: return "xmark.circle"
         case .reverted: return "arrow.counterclockwise.circle.fill"
         }
-    }
-
-    private func revertProposal(_ proposal: AIEditProposal) {
-        guard let originalDocument = proposal.originalDocument else { return }
-        onApplyEdit?(originalDocument)
-        aiService.markProposalReverted(proposal)
     }
 
     private func submitCurrentPrompt() {
@@ -1728,20 +1698,6 @@ struct AIAssistantSidebar: View {
             fileURL: fileURL,
             images: images
         )
-    }
-
-    private func applyProposal(_ proposal: AIEditProposal) {
-        if DocumentSafetyService.hasFileChangedExternally(fileURL: fileURL, originalHash: proposal.originalHash) {
-            conflictError = "The file on disk changed after this proposal was prepared. Review it before applying."
-            return
-        }
-        forceApplyProposal(proposal)
-    }
-
-    private func forceApplyProposal(_ proposal: AIEditProposal) {
-        aiService.currentState = .applying
-        onApplyEdit?(proposal.updatedDocument)
-        aiService.markProposalApplied(proposal)
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {

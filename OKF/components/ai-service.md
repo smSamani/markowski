@@ -90,3 +90,7 @@ action verb ("should I", "rewrite", "summarize", …) are always sent on.
 (`true` for `.preparing/.thinking/.streaming/.validating/.applying`),
 and `activeTask: Task<Void, Never>?` holds the in-flight streaming task
 so a new request or a user-initiated cancel can supersede it.
+
+Superseding a request or changing the active chat invalidates its generation. A late stream cannot append to the replacement chat. Stop in the same chat can still commit partial prose. Stream termination cancels the provider producer task.
+
+A failed operation batch can be repaired once. The request keeps its captured document ID, baseline, selection, provider and handles. Both attempts share one task, so Stop or a session change covers either. Usage with provider evidence or partial output is recorded on exit. A repair is budgeted again before it starts. Test fixtures can inject providers, credentials and an isolated usage store.

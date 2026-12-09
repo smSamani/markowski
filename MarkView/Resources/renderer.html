@@ -452,8 +452,10 @@
     // The exact source the DOM currently reflects. Block editing splices into
     // this, so it must always match what Swift last sent.
     let currentSource = '';
+    let renderGeneration = 0;
 
     async function renderDocument(rawContent, fileExtension, isDarkMode) {
+      const generation = ++renderGeneration;
       currentSource = rawContent || '';
       const contentDiv = document.getElementById('content');
       contentDiv.innerHTML = '';
@@ -463,11 +465,12 @@
       const ext = (fileExtension || '').toLowerCase().replace('.', '');
       
       if (ext === 'mmd') {
-        await renderPureMermaid(rawContent, contentDiv);
+        await renderPureMermaid(rawContent, contentDiv, generation);
       } else {
-        await renderMarkdown(rawContent, contentDiv);
+        await renderMarkdown(rawContent, contentDiv, generation);
       }
 
+      if (generation !== renderGeneration) return;
       assignBlockIds(contentDiv);
 
       if (ext !== 'mmd') {
@@ -995,7 +998,7 @@
       });
     }
 
-    async function renderPureMermaid(code, container) {
+    async function renderPureMermaid(code, container, generation) {
       const wrapper = document.createElement('div');
       wrapper.className = 'mermaid-wrapper';
       const mmdContainer = document.createElement('div');
@@ -1006,9 +1009,11 @@
       try {
         const id = 'mermaid-svg-' + Math.round(Math.random() * 1000000);
         const { svg } = await mermaid.render(id, code.trim());
+        if (generation !== renderGeneration) return;
         mmdContainer.innerHTML = svg;
         attachDiagramTools(wrapper);
       } catch (err) {
+        if (generation !== renderGeneration) return;
         container.innerHTML = `
           <div class="render-error">
             <h3>
@@ -1023,7 +1028,7 @@
       }
     }
 
-    async function renderMarkdown(markdownText, container) {
+    async function renderMarkdown(markdownText, container, generation) {
       if (!window.marked) {
         container.innerText = markdownText;
         return;
@@ -1083,9 +1088,11 @@
         try {
           const id = 'mermaid-embedded-' + i + '-' + Math.round(Math.random() * 10000);
           const { svg } = await mermaid.render(id, diagramCode.trim());
+          if (generation !== renderGeneration) return;
           mmdContainer.innerHTML = svg;
           attachDiagramTools(wrapper);
         } catch (err) {
+          if (generation !== renderGeneration) return;
           wrapper.parentNode.replaceChild(preEl, wrapper);
         }
       }

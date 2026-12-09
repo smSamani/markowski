@@ -77,3 +77,5 @@ directly by `MarkViewDocument`, not just as fenced blocks inside a
 regular Markdown file. `TestDocuments/` at the repo root has worked
 examples: `flowchart.mmd`, `sequence.mmd`, and a deliberately
 `invalid.mmd` for exercising the validation path.
+
+Overlapping renders carry a generation. After Mermaid completes or fails, only the current render may decorate the preview or display an error.

@@ -78,6 +78,21 @@ final class MarkViewTests: XCTestCase {
         }
     }
 
+    func testLegacyProviderKeyMigratesAndCanBeReplaced() throws {
+        let account = "migration-test-\(UUID().uuidString)"
+        let legacy = "secure_\(account)"
+        defer {
+            try? KeychainService.shared.deleteKey(forAccount: account)
+            UserDefaults.standard.removeObject(forKey: legacy)
+        }
+        UserDefaults.standard.set(Data("old-test-value".utf8).base64EncodedString(), forKey: legacy)
+        XCTAssertEqual(KeychainService.shared.getKey(forAccount: account), "old-test-value")
+        XCTAssertNil(UserDefaults.standard.object(forKey: legacy))
+        try KeychainService.shared.saveKey("new-test-value", forAccount: account)
+        XCTAssertEqual(KeychainService.shared.getKey(forAccount: account), "new-test-value")
+        XCTAssertNil(UserDefaults.standard.object(forKey: legacy))
+    }
+
     func testDiffEngine() {
         let orig = "Line 1\nLine 2\nLine 3"
         let mod = "Line 1\nLine 2 Modified\nLine 3\nLine 4"
@@ -95,6 +110,24 @@ final class MarkViewTests: XCTestCase {
 
         XCTAssertEqual(hash1, hash2)
         XCTAssertNotEqual(hash1, hash3)
+    }
+
+    func testProposalGuardIncludesUnsavedEditsAndUnreadableFiles() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        func conflict(_ current: String, _ file: URL?) -> String? {
+            DocumentSafetyService.diskConflict(currentText: current,
+                                              fileURL: file, lastSyncedText: "saved")
+        }
+        XCTAssertNil(conflict("draft", nil))
+        XCTAssertNil(conflict("draft plus newer edits", nil), "Unsaved edits are checked by the three-way merge")
+        XCTAssertNotNil(conflict("draft", url))
+        try "saved".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNil(conflict("draft", url), "Autosave can lag behind the live draft")
+        try "draft".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNil(conflict("draft", url))
+        try "external change".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNotNil(conflict("draft", url))
     }
 
     func testMermaidValidation() {

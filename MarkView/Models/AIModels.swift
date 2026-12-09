@@ -234,6 +234,13 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
     let updatedDocument: String
     let originalDocument: String?
     let originalHash: String
+    struct AppliedChange: Codable, Equatable {
+        let before: String
+        let after: String
+    }
+
+    var appliedChange: AppliedChange?
+    let sourceDocumentID: String?
     var status: EditStatus
     /// One sentence per change the assistant asked for, in its own terms —
     /// "Rewrite paragraph “…”", "Add a row to table". Present when the edit
@@ -254,6 +261,7 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
         updatedDocument: String,
         originalDocument: String? = nil,
         originalHash: String,
+        sourceDocumentID: String? = nil,
         status: EditStatus = .pending,
         changes: [String] = []
     ) {
@@ -261,13 +269,14 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
         self.summary = summary
         self.updatedDocument = updatedDocument
         self.originalDocument = originalDocument
+        self.sourceDocumentID = sourceDocumentID
         self.originalHash = originalHash
         self.status = status
         self.changes = changes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, summary, updatedDocument, originalDocument, originalHash, status, changes
+        case id, summary, updatedDocument, originalDocument, originalHash, sourceDocumentID, appliedChange, status, changes
     }
 
     init(from decoder: Decoder) throws {
@@ -276,6 +285,8 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
         summary = try container.decode(String.self, forKey: .summary)
         updatedDocument = try container.decode(String.self, forKey: .updatedDocument)
         originalDocument = try container.decodeIfPresent(String.self, forKey: .originalDocument)
+        appliedChange = try container.decodeIfPresent(AppliedChange.self, forKey: .appliedChange)
+        sourceDocumentID = try container.decodeIfPresent(String.self, forKey: .sourceDocumentID)
         originalHash = try container.decode(String.self, forKey: .originalHash)
         status = try container.decode(EditStatus.self, forKey: .status)
         changes = try container.decodeIfPresent([String].self, forKey: .changes) ?? []
@@ -442,4 +453,27 @@ enum AIRequestState: Equatable {
     case applying
     case failed(String)
     case cancelled
+}
+
+extension AIEditProposal {
+    /// The document text that applies this proposal to `current`.
+    ///
+    /// The proposal was computed against `originalDocument`. If the user kept
+    /// editing after asking, the proposal's change is merged onto what they
+    /// have now instead of replacing it; `.conflict` means both touched the
+    /// same region. A legacy proposal without a baseline requires a fresh edit.
+    func textToApply(onto current: String) -> ThreeWayMerge.Result {
+        guard let originalDocument else { return .conflict }
+        return ThreeWayMerge.merge(base: originalDocument, ours: current, theirs: updatedDocument)
+    }
+
+    /// The document text that takes this (applied) proposal back out of
+    /// `current`, keeping anything the user wrote since it was applied.
+    func textToRevert(from current: String) -> ThreeWayMerge.Result {
+        if let appliedChange {
+            return ThreeWayMerge.merge(base: appliedChange.after, ours: current, theirs: appliedChange.before)
+        }
+        guard let originalDocument else { return .conflict }
+        return ThreeWayMerge.merge(base: updatedDocument, ours: current, theirs: originalDocument)
+    }
 }

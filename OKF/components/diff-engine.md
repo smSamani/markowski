@@ -41,3 +41,7 @@ reaches it:
 
 Trimming does not change the result for any input small enough to align:
 the reconstructed original and modified sides are still exact.
+
+# Three-way merge
+
+`ThreeWayMerge.merge(base:ours:theirs:)` aligns each set of byte-exact lines with the base using bounded LCS. Ordered, independent ranges are composed, identical edits are deduplicated and overlapping edits conflict. An oversized differing region is treated conservatively as a replacement. Apply uses the request baseline; Revert uses the actual application delta when a proposal was merged onto later typing.

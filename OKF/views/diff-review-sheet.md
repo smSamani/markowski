@@ -21,11 +21,4 @@ accept/discard buttons).
 
 # Accept path
 
-Accepting re-checks `originalHash` against the current document's hash
-(via [DocumentSafetyService.computeHash](../components/document-safety-service.md))
-before applying — if the document changed since the proposal was
-generated, the apply is refused rather than silently overwriting
-newer edits, and the proposal's `status` becomes `.discarded` instead of
-`.applied`. See the "Edit proposals and diff review" section of
-[ai-assistant](../architecture/ai-assistant.md) for the full flow this
-sheet sits at the end of.
+DocumentView checks proposal ownership and the file on disk before applying or reverting. It merges the proposal onto the live buffer. Independent line edits survive; overlapping edits leave the proposal and document intact. A merged application records its actual before/after text so Revert undoes only the change the user accepted.

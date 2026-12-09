@@ -1,5 +1,11 @@
 # Directory Update Log
 
+## 2026-12-09
+
+* Integrated the two AI reviews: three-way apply/revert, ordered insertions and row addressing, one budgeted repair, safer data delimiters and Anthropic cache/usage handling. Added repeatable core checks and a shared native test scheme.
+
+* Reviewed the agentic edit workflow. Updated the AI, document safety, Keychain, renderer, and sidebar concepts for scoped edits, request cancellation, conflict handling, and credential migration.
+
 ## 2026-08-14
 * **Updated**: Reorganized each model's token-policy editor into a clear primary controls row and a dedicated full-width Reset schedule bar. Manual/Daily behavior now has an icon and inline explanation, while Reset now sits beside the schedule and disables when there is no usage to clear.
 * **Updated**: Reframed the Markowski app icon from the supplied master artwork with a subtle scale increase and lower optical placement, reducing the empty lower inset inside the macOS icon mask while preserving the full face and silhouette.

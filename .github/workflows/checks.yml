@@ -1,0 +1,22 @@
+name: Markowski checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:6.1.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-core.sh
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the native application
+        run: xcodebuild -project MarkView.xcodeproj -scheme MarkView -destination 'platform=macOS' -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/MarkView.xcresult" test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: MarkView-xcresult
+          path: ${{ runner.temp }}/MarkView.xcresult

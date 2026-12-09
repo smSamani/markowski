@@ -115,5 +115,4 @@ The inspector is rendered as its own rounded pane beside the document pane, with
 
 Pinned document context is an intrinsic-height card that shows up to six lines
 of the real selection and retains remove and jump-to-source actions. Applied
-proposal cards retain the original document snapshot and keep Undo plus Revert
-visible for the latest AI change.
+proposal cards offer Revert for the latest applied proposal with an original snapshot. Apply and Revert route through DocumentView’s shared live/disk checks. Discard acts on the selected proposal.
