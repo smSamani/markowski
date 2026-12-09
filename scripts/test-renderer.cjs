@@ -166,3 +166,20 @@ test('zoom is interruptible, keeps the same document nodes, and respects Reduce 
   await page.evaluate(() => setZoom(1));
   assert.equal(await page.evaluate(() => document.getElementById('content').getAnimations().length), 0);
 });
+
+test('an initial click on either overhanging edge of Add block opens its insertion menu', async t => {
+  const page = await renderer(t);
+  for (const edge of ['top', 'bottom']) {
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => renderDocument('First paragraph\n\nSecond paragraph', 'md', false));
+    const gap = page.locator('.mv-block + .mv-gap').first();
+    const button = gap.locator('button');
+    const box = await button.boundingBox();
+    const strip = await gap.boundingBox();
+    const y = edge === 'top' ? box.y + 2 : box.y + box.height - 2;
+    assert.ok(y < strip.y || y > strip.y + strip.height);
+    await page.mouse.click(box.x + box.width / 2, y);
+    await page.locator('.mv-insert-menu.visible').waitFor({ timeout: 2000 });
+    await page.mouse.click(0, 0);
+  }
+});

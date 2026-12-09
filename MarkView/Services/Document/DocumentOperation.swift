@@ -174,8 +174,8 @@ extension RichDocument {
         case .insertTableRow(let blockID, let at):
             try document.mutateTable(blockID) { table in
                 let cells = (0..<table.columnCount).map { _ in TableCell() }
-                let target = max(0, min(at, table.rows.count))
-                table.rows.insert(TableRow(cells: cells), at: target)
+                guard (0...table.rows.count).contains(at) else { throw DocumentOperationError.indexOutOfRange }
+                table.rows.insert(TableRow(cells: cells), at: at)
             }
 
         case .deleteTableRow(let blockID, let at):

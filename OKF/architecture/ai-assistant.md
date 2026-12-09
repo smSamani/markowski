@@ -148,3 +148,5 @@ messages without `blocks` are synthesized on the fly from
 Each new proposal carries a document identifier. Saved files use a hash of their standardized path, and an untitled window uses its own identifier through first save in that window. Historical proposals without an identifier can be reviewed. Applying or reverting requires a match with the current document as well as the content and disk checks.
 
 The system instruction labels document and selection data with delimiters chosen to avoid literal closing tags in the text. Validation and user review remain necessary. For invalid block operations, the service can request one correction in the same cancellable task, after recording the prior usage and checking the remaining budget. Anthropic requests opt into ephemeral system-prompt caching. Its input, cache, and cumulative output counters are combined across stream events; prices and cache hits depend on the provider.
+
+Anthropic text history keeps a marker for earlier image attachments and combines adjacent same-role text in order. Image bytes from another provider’s chat history stay local.

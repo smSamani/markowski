@@ -242,7 +242,7 @@ final class AIOperationTests: XCTestCase {
             [
                 ["op": "replaceBlock", "block": "b2", "markdown": "Changed."],
                 // A table operation aimed at a paragraph.
-                ["op": "insertTableRow", "block": "b2", "at": 0]
+                ["op": "insertTableRow", "block": "b2", "at": 1]
             ],
             handles: handles
         )
@@ -395,6 +395,17 @@ final class AIOperationTests: XCTestCase {
         )
         let updated = try document.applying(operations)
         XCTAssertEqual(tableRows(updated), ["Option|Default", "new|", "fast|off"])
+    }
+
+    func testRowInsertionRejectsHeaderAndOutOfRangeAndCanAppend() throws {
+        let (document, handles) = fixture()
+        func insert(_ index: Int) throws -> RichDocument {
+            try document.applying(AIDocumentOperations.decode(
+                [["op": "insertTableRow", "block": "b5", "at": index]], handles: handles))
+        }
+        for index in [-1, 0, 3] { XCTAssertThrowsError(try insert(index)) }
+        XCTAssertEqual(tableRows(try insert(2)), ["Option|Default", "fast|off", "|"])
+        XCTAssertEqual(tableRows(document), ["Option|Default", "fast|off"])
     }
 
     func testDeletingTheHeaderRowIsRefusedByName() {
