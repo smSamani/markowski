@@ -14,7 +14,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test the native application
-        run: xcodebuild -project MarkView.xcodeproj -scheme MarkView -destination 'platform=macOS' -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/MarkView.xcresult" test
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project MarkView.xcodeproj -scheme MarkView -destination 'platform=macOS' \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/MarkView.xcresult" test \
+            2>&1 | tee "$RUNNER_TEMP/xcode-test.log"
+      - name: Report Xcode results
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib, subprocess
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          bundle = temp / "MarkView.xcresult"
+          summary = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary",
+                                    "--path", str(bundle)], capture_output=True, text=True)
+          if summary.returncode == 0:
+              result = json.loads(summary.stdout)
+              print(f"::notice::{result['passedTests']} tests passed, {result['failedTests']} failed, {result['skippedTests']} skipped")
+              for failure in result.get("testFailures", []):
+                  message = failure.get("failureText", "").replace("\n", " ")
+                  print(f"::error::{failure.get('testIdentifierString', '')} {message}")
+          log = temp / "xcode-test.log"
+          if log.exists():
+              errors = [line for line in log.read_text(errors="replace").splitlines() if "error:" in line.lower()]
+              for error in dict.fromkeys(errors):
+                  print("::error::" + error)
+          PYTHON
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
