@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 enum ViewMode: String, CaseIterable, Identifiable {
@@ -39,7 +40,8 @@ struct DocumentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("documentViewMode") private var storedViewMode = ViewMode.editor.rawValue
-    @State private var zoomLevel = 1.0
+    @State private var zoomPercent = 100
+    private var zoomLevel: Double { Double(zoomPercent) / 100 }
     @State private var fontSize: CGFloat = 13
     @State private var selectedText: String?
     @State private var selectionRequest: PreviewSelectionRequest?
@@ -185,7 +187,7 @@ struct DocumentView: View {
                 .disabled(zoomLevel <= 0.5)
 
                 Button(action: zoomReset) {
-                    Text("\(Int(zoomLevel * 100))%")
+                    Text("\(zoomPercent)%")
                         .font(.caption.monospacedDigit())
                 }
                 .help("Actual Size (⌘0)")
@@ -195,6 +197,7 @@ struct DocumentView: View {
                     Label("Zoom In", systemImage: "plus.magnifyingglass")
                 }
                 .help("Zoom In (⌘+)")
+                .disabled(zoomPercent >= 250)
 
                 Button(action: reloadDocument) {
                     Label("Reload", systemImage: externalChangeAvailable
@@ -202,8 +205,8 @@ struct DocumentView: View {
                           : "arrow.clockwise")
                 }
                 .help(externalChangeAvailable
-                      ? "This file changed on disk while you had unsaved edits. Reload to take the version on disk and discard yours (⌘R)"
-                      : "Reload Document (⌘R)")
+                      ? "This file changed on disk while you had unsaved edits. Reload to take the version on disk and discard yours"
+                      : "Reload Document")
                 .foregroundStyle(externalChangeAvailable ? Color.orange : Color.primary)
 
                 Button {
@@ -224,6 +227,10 @@ struct DocumentView: View {
         } message: {
             Text(proposalConflict ?? "")
         }
+        .focusedSceneValue(\.documentZoom, DocumentZoomCommands(
+            percent: zoomPercent, zoomIn: zoomIn, zoomOut: zoomOut,
+            reset: zoomReset
+        ))
         .background(keyboardShortcuts)
         .background(MarkViewWindowConfigurator())
         .onAppear {
@@ -285,6 +292,7 @@ struct DocumentView: View {
                     // Markdown is only what it is saved as.
                     RichTextCanvas(
                         markdown: $document.text,
+                        zoomLevel: zoomLevel,
                         onSelectionChange: { selection in
                             selectedText = selection
                         },
@@ -373,7 +381,8 @@ struct DocumentView: View {
 
                         SourceView(
                             text: $document.text,
-                            fontSize: fontSize * zoomLevel,
+                            fontSize: fontSize,
+                            zoomLevel: zoomLevel,
                             navigator: navigator,
                             onTextSelected: { selection in
                                 selectedText = selection
@@ -406,6 +415,10 @@ struct DocumentView: View {
 
     private var keyboardShortcuts: some View {
         ZStack {
+            Button("Zoom In") { zoomIn() }
+                .keyboardShortcut("=")
+                .hidden()
+
             Button("") {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                     navigator.isSearchPresented = true
@@ -470,15 +483,15 @@ struct DocumentView: View {
     }
 
     private func zoomIn() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = min(zoomLevel + 0.15, 2.5) }
+        zoomPercent = min(zoomPercent + 15, 250)
     }
 
     private func zoomOut() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = max(zoomLevel - 0.15, 0.5) }
+        zoomPercent = max(zoomPercent - 15, 50)
     }
 
     private func zoomReset() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = 1.0 }
+        zoomPercent = 100
     }
 
     private func reloadDocument() {
@@ -1274,5 +1287,28 @@ private struct MarkViewMaterialBackdrop: NSViewRepresentable {
         nsView.material = .underWindowBackground
         nsView.blendingMode = .behindWindow
         nsView.state = .active
+    }
+}
+
+/// Magnify the existing text surface so zooming preserves text storage, undo and selection.
+final class DocumentZoomScrollView: NSScrollView {
+    private var requestedZoom: CGFloat?
+
+    func displayZoom(_ factor: CGFloat, animated: Bool) {
+        guard requestedZoom != factor else { return }
+        if requestedZoom == nil {
+            minMagnification = 0.5
+            maxMagnification = 2.5
+        }
+        requestedZoom = factor
+        if animated, window != nil {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.17
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animator().magnification = factor
+            }
+        } else {
+            magnification = factor
+        }
     }
 }

@@ -4,6 +4,7 @@ import AppKit
 struct SourceView: NSViewRepresentable {
     @Binding var text: String
     let fontSize: CGFloat
+    var zoomLevel: CGFloat = 1
     var navigator: DocumentNavigator? = nil
     var onTextSelected: ((String?) -> Void)? = nil
 
@@ -12,7 +13,7 @@ struct SourceView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = DocumentZoomScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
@@ -56,10 +57,12 @@ struct SourceView: NSViewRepresentable {
         context.coordinator.lineNumberRuler = lineNumberRuler
         context.coordinator.lastFontSize = fontSize
         updateTextView(textView, with: text, fontSize: fontSize)
+        scrollView.displayZoom(zoomLevel, animated: false)
         return scrollView
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
+        (nsView as? DocumentZoomScrollView)?.displayZoom(zoomLevel, animated: !context.environment.accessibilityReduceMotion)
         context.coordinator.parent = self
 
         guard let textView = nsView.documentView as? NSTextView else { return }
@@ -67,7 +70,6 @@ struct SourceView: NSViewRepresentable {
         navigator?.sourceViewReady()
 
         let fontChanged = context.coordinator.lastFontSize != fontSize
-        textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         if textView.string != text || fontChanged {
             updateTextView(textView, with: text, fontSize: fontSize)
         }
@@ -409,7 +411,8 @@ final class LineNumberRulerView: NSRulerView {
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
             let label = "\(lineNumber)"
             let size = label.size(withAttributes: attributes)
-            let y = lineRect.minY + textView.textContainerInset.height - visibleRect.minY + ((lineRect.height - size.height) / 2)
+            let midline = NSPoint(x: 0, y: lineRect.midY + textView.textContainerInset.height)
+            let y = self.convert(midline, from: textView).y - size.height / 2
             let x = self.ruleThickness - size.width - 8
 
             let currentAttrs: [NSAttributedString.Key: Any] = [

@@ -149,3 +149,20 @@ test('Preview loads bundled Vazir and both block actions stay reachable in a nar
     }
   }
 });
+
+test('zoom is interruptible, keeps the same document nodes, and respects Reduce Motion', async t => {
+  const page = await renderer(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(async () => {
+    await renderDocument('# گزارش\n\nReading position', 'md', false);
+    window.previousHeading = document.querySelector('h1');
+    setZoom(1.15);
+    setZoom(1.3);
+  });
+  assert.equal(await page.evaluate(() => Number(document.body.style.zoom)), 1.3);
+  await page.evaluate(() => Promise.all(document.getElementById('content').getAnimations().map(a => a.finished)));
+  assert.ok(await page.evaluate(() => window.previousHeading === document.querySelector('h1')));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => setZoom(1));
+  assert.equal(await page.evaluate(() => document.getElementById('content').getAnimations().length), 0);
+});

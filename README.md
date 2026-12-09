@@ -114,3 +114,12 @@ The Windows edition is in development and will be released later. **Coming soon.
 **[Download Markowski Beta](https://github.com/smSamani/markowski-site/releases/download/v1.0.0-beta.1/Markowski-1.0.0-beta.1.dmg)** · [Visit the product site](https://smsamani.github.io/markowski-site/)
 
 </div>
+
+
+### Zoom and keyboard shortcuts
+
+Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out, and **⌘0** for actual size in Preview, Editor, or Source. Each document window keeps its own zoom. **Help → Keyboard Shortcuts** (⌥⌘/) lists the document, editor and chat shortcuts.
+
+### Updating preview builds
+
+Open **Markowski → Check for Updates…** to check the latest successful preview build. macOS Installer updates the copy in Applications. When upgrading from a build without this menu, download the **Markowski-Update** artifact once, unzip it and open **Markowski-Update.pkg**. Reopen Markowski from Applications after Installer finishes. GitHub may require sign-in for Actions artifacts.

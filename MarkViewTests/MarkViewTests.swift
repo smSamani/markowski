@@ -7,6 +7,31 @@ import WebKit
 
 final class MarkViewTests: XCTestCase {
 
+    @MainActor
+    func testNativeZoomPreservesDocumentAndSelection() {
+        let scroll = DocumentZoomScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 360))
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800))
+        text.string = "Selected text"
+        scroll.documentView = text
+        text.setSelectedRange(NSRange(location: 0, length: 8))
+        for factor: CGFloat in [1, 1.15, 2.5, 0.5, 1] {
+            scroll.displayZoom(factor, animated: false)
+            XCTAssertEqual(scroll.magnification, factor, accuracy: 0.001)
+            XCTAssertEqual(text.selectedRange(), NSRange(location: 0, length: 8))
+            XCTAssertEqual(text.string, "Selected text")
+        }
+    }
+
+    func testPreviewUpdateValidatesRepositoryBuildAndDigest() {
+        let url = URL(string: "https://github.com/smSamani/markowski/releases/download/markowski-preview-15/Markowski-Update.pkg")!
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let asset = PreviewUpdates.Package(name: "Markowski-Update.pkg", browser_download_url: url, digest: digest)
+        XCTAssertTrue(PreviewUpdates.isOfficial(asset, build: 15))
+        XCTAssertFalse(PreviewUpdates.isOfficial(asset, build: 14))
+        XCTAssertFalse(PreviewUpdates.isOfficial(.init(name: asset.name, browser_download_url: url, digest: nil), build: 15))
+        XCTAssertFalse(PreviewUpdates.isOfficial(.init(name: asset.name, browser_download_url: URL(string: "https://example.org/file.pkg")!, digest: digest), build: 15))
+    }
+
     func testPerModelPolicyCapabilities() {
         XCTAssertTrue(AIModelCatalog.supportsReasoningEffort(
             AIModel(id: "o4-mini-2025-04-16", displayName: "o4-mini", provider: .openAI)

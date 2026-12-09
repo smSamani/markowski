@@ -56,7 +56,7 @@ jobs:
         run: |
           xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/MarkowskiRelease" \
-            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
       - name: Verify and package the universal app
         if: github.event_name == 'push'
         shell: bash
@@ -78,4 +78,25 @@ jobs:
         with:
           name: Markowski-macOS
           path: ${{ runner.temp }}/Markowski.dmg
+          if-no-files-found: error
+      - name: Package and test an in-place update
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/MarkowskiRelease/Build/Products/Release/Markowski.app"
+          package="$RUNNER_TEMP/Markowski-Update.pkg"
+          bash scripts/create-update-pkg.sh "$app" "$package"
+          installed="/Applications/Markowski.app"
+          sudo installer -pkg "$package" -target /
+          sudo touch "$installed/Contents/Resources/obsolete-update-test"
+          sudo installer -pkg "$package" -target /
+          test ! -e "$installed/Contents/Resources/obsolete-update-test"
+          codesign --verify --strict --deep "$installed"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$installed/Contents/Info.plist")" = "$GITHUB_RUN_NUMBER"
+          echo "::notice::Verified in-place installation of build $GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: Markowski-Update
+          path: ${{ runner.temp }}/Markowski-Update.pkg
           if-no-files-found: error

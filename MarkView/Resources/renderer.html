@@ -1660,9 +1660,30 @@
     }
 
     let currentZoom = 1.0;
-    function setZoom(factor) {
+    let zoomAnimation;
+    function setZoom(factor, animate = true) {
+      if (factor === currentZoom) return;
+      const content = document.getElementById('content');
+      const visibleScale = zoomAnimation
+        ? new DOMMatrixReadOnly(getComputedStyle(content).transform).a
+        : 1;
+      zoomAnimation?.cancel();
+      zoomAnimation = null;
+      const anchor = document.elementFromPoint(innerWidth / 2, Math.min(40, innerHeight / 2))?.closest('.mv-block');
+      const previousTop = anchor?.getBoundingClientRect().top;
+      const startScale = visibleScale * currentZoom / factor;
       currentZoom = factor;
-      document.body.style.zoom = currentZoom;
+      document.body.style.zoom = factor;
+      if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - previousTop);
+      if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      // Reflow once at the destination size. Only the compositor runs per frame.
+      const origin = '50% ' + (-content.getBoundingClientRect().top / factor) + 'px';
+      const animation = content.animate([
+        { transformOrigin: origin, transform: 'scale(' + startScale + ')' },
+        { transformOrigin: origin, transform: 'scale(1)' }
+      ], { duration: 170, easing: 'cubic-bezier(.2,.75,.25,1)' });
+      zoomAnimation = animation;
+      animation.onfinish = () => { if (zoomAnimation === animation) zoomAnimation = null; };
     }
   </script>
 </body>

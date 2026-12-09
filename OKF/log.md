@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Added window-scoped zoom, a keyboard shortcut reference and a preview update check with a versioned macOS Installer package.
+
 * Bundled Vazir for document and inspector typography, displayed named-step TeX chains as selectable text, kept block actions inside the preview margin, and isolated live resizing from preference writes and transcript formatting.
 
 * Aligned the Preview reading column for mixed Persian and English, removed blank editing rows and hover-induced shifts, and used the native text background for the light Editor canvas.
