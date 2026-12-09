@@ -79,3 +79,5 @@ examples: `flowchart.mmd`, `sequence.mmd`, and a deliberately
 `invalid.mmd` for exercising the validation path.
 
 Overlapping renders carry a generation. After Mermaid completes or fails, only the current render may decorate the preview or display an error.
+
+The reading column follows each paragraph’s writing direction. Headings, list markers and table cells use the first strong character, and explicit direction containers from the Format inspector take precedence. Whitespace tokens advance the source offset without creating editable blocks. Insert controls have fixed layout height and block actions sit in the margin. The light reading surface matches the native editor’s text background.

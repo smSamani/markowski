@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import WebKit
 @testable import MarkView
 
 final class MarkViewTests: XCTestCase {
@@ -37,6 +38,29 @@ final class MarkViewTests: XCTestCase {
         XCTAssertTrue(html.contains("rust: new Set"))
         XCTAssertTrue(css.contains(".syntax-keyword"))
         XCTAssertTrue(css.contains("pre[data-language]::before"))
+    }
+
+    @MainActor
+    func testWebKitReadsPersianAndEnglishOnTheSamePage() async throws {
+        final class Navigation: NSObject, WKNavigationDelegate {
+            let ready = XCTestExpectation(description: "Bundled reader loaded")
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                ready.fulfill()
+            }
+        }
+        let page = WKWebView(frame: CGRect(x: 0, y: 0, width: 760, height: 900))
+        let navigation = Navigation()
+        page.navigationDelegate = navigation
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "renderer", withExtension: "html"))
+        page.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        await fulfillment(of: [navigation.ready], timeout: 20)
+        let result = try await page.callAsyncJavaScript("""
+            await renderDocument(source, 'md', false);
+            const blocks = document.querySelectorAll('#content > .mv-block');
+            return Array.from(blocks, block => getComputedStyle(block.firstElementChild).direction);
+            """, arguments: ["source": "# گزارش\n\n**یادداشت** روزانه\n\nEnglish paragraph\n\n- کار اول\n- کار دوم"],
+            in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [String], ["rtl", "rtl", "ltr", "rtl"])
     }
 
     func testDocumentReadableContentTypes() {

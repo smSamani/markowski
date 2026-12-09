@@ -17,7 +17,7 @@ enum MarkViewDesign {
     // The reading canvas and inspector share one quiet, opaque dark surface.
     // Glass remains reserved for window chrome so text contrast stays stable.
     static let canvas = adaptive(light: .windowBackgroundColor, dark: dark(28))
-    static let documentSurface = adaptive(light: .underPageBackgroundColor, dark: dark(28))
+    static let documentSurface = adaptive(light: .textBackgroundColor, dark: dark(28))
     static let sidebarSurface = adaptive(light: .windowBackgroundColor, dark: dark(28))
     static let sidebarHeaderSurface = adaptive(light: .controlBackgroundColor, dark: dark(28))
     static let composerSurface = adaptive(light: .textBackgroundColor, dark: dark(46))

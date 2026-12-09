@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Aligned the Preview reading column for mixed Persian and English, removed blank editing rows and hover-induced shifts, and used the native text background for the light Editor canvas.
+
 * Added selection-only requests, source-preserving block edits and independent block review. Moved request preparation and Source diff calculation off the main actor.
 
 * Integrated the two AI reviews: three-way apply/revert, ordered insertions and row addressing, one budgeted repair, safer data delimiters and Anthropic cache/usage handling. Added repeatable core checks and a shared native test scheme.

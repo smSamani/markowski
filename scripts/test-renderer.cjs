@@ -65,3 +65,63 @@ test('a late diagram error preserves the newer Markdown preview', async t => {
   });
   assert.equal(result, 'یادداشت تازه');
 });
+
+test('Persian reading layout preserves direction, source offsets and stable paragraph spacing', async t => {
+  const page = await renderer(t);
+  const source = (await fs.readFile(path.join(root, 'TestDocuments/reading-review-fa.md'), 'utf8')).replace(/\n/g, '\r\n');
+  await page.setViewportSize({ width: 760, height: 900 });
+  await page.evaluate(source => renderDocument(source, 'md', false), source);
+  const rows = page.locator('#content > .mv-block');
+  assert.equal(await rows.count(), 9);
+  const paragraphs = page.locator('.mv-block > p');
+  assert.equal(await page.locator('h1').evaluate(el => getComputedStyle(el).direction), 'rtl');
+  assert.equal(await paragraphs.last().evaluate(el => getComputedStyle(el).direction), 'ltr');
+  assert.equal(await page.locator('ol').evaluate(el => getComputedStyle(el).direction), 'rtl');
+  assert.equal(await page.locator('pre').evaluate(el => getComputedStyle(el).direction), 'ltr');
+  const first = await paragraphs.nth(1).boundingBox();
+  const next = await paragraphs.nth(2).boundingBox();
+  assert.ok(next.y - first.y - first.height >= 6 && next.y - first.y - first.height <= 18);
+  const gap = page.locator('.mv-block:has(> p)').nth(1).locator('+ .mv-gap');
+  await gap.hover();
+  assert.equal((await paragraphs.nth(2).boundingBox()).y, next.y);
+  const last = rows.last();
+  const [start, length] = await last.evaluate(el => [Number(el.dataset.mvStart), Number(el.dataset.mvLength)]);
+  assert.equal(source.slice(start, start + length).trim(), '~~~text\r\nreport_status = "draft"\r\n~~~');
+  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.equal(pageWidth, 760);
+});
+
+test('explicit direction and table alignment survive mixed-language prose', async t => {
+  const page = await renderer(t);
+  const source = '<div dir="rtl" markdown="1">\n\n# English title\n\nEnglish body\n\n</div>\n\nOutside paragraph\n\n| نام | Code |\n| :---: | --- |\n| امضا | Done |';
+  await page.evaluate(source => renderDocument(source, 'md', false), source);
+  const style = selector => page.locator(selector).first().evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.direction, style.textAlign];
+  });
+  assert.equal((await style('h1'))[0], 'rtl');
+  assert.equal((await style('p:text-is("Outside paragraph")'))[0], 'ltr');
+  assert.deepEqual(await style('td'), ['rtl', 'center']);
+  assert.equal((await style('td:last-child'))[0], 'ltr');
+  assert.equal(await page.locator('#content > .mv-block').count(), 4);
+});
+
+test('a blank insertion between Persian paragraphs opens an editor at the source offset', async t => {
+  const page = await renderer(t);
+  const result = await page.evaluate(async () => {
+    let message;
+    window.webkit = { messageHandlers: { markview: { postMessage: value => { message = value; } } } };
+    const initial = 'یک\r\n\r\nدو';
+    await renderDocument(initial, 'md', false);
+    insertBlockAt(2, BLOCK_TEMPLATES.find(template => template.id === 'paragraph'));
+    const expanded = initial.slice(0, message.at) + message.text + initial.slice(message.at);
+    await renderDocument(expanded, 'md', false);
+    const input = document.querySelector('.mv-block-editor');
+    input.value = 'سه';
+    commitBlockEdit();
+    const edited = expanded.slice(0, message.start) + message.text + expanded.slice(message.start + message.length);
+    await renderDocument(edited, 'md', false);
+    return Array.from(document.querySelectorAll('.mv-block > p'), p => p.textContent);
+  });
+  assert.deepEqual(result, ['یک', 'سه', 'دو']);
+});

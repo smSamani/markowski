@@ -1,5 +1,5 @@
 :root {
-  --bg-color: #f7f7f8;
+  --bg-color: #ffffff;
   --text-color: #2f3037;
   --secondary-text: #6d6f78;
   --heading-color: #1f2026;
@@ -87,10 +87,10 @@ body {
 }
 
 #content {
-  width: min(100%, 980px);
+  width: min(100%, 900px);
   min-height: 100vh;
   margin: 0 auto;
-  padding: 42px 52px;
+  padding: clamp(24px, 4vw, 40px) clamp(44px, 5vw, 60px) 64px;
 }
 
 /* Headings */
@@ -108,17 +108,13 @@ h1:first-child, h2:first-child, h3:first-child {
 }
 
 h1 {
-  font-size: 2.1em;
+  font-size: 1.9em;
   font-weight: 700;
-  border-bottom: 1px solid var(--hr-color);
-  padding-bottom: 0.3em;
   letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 1.6em;
-  border-bottom: 1px solid var(--hr-color);
-  padding-bottom: 0.2em;
+  font-size: 1.5em;
 }
 
 h3 { font-size: 1.3em; }
@@ -165,7 +161,7 @@ a:hover {
 /* Lists */
 ul, ol {
   margin-bottom: 1.2em;
-  padding-left: 1.8em;
+  padding-inline-start: 1.8em;
 }
 
 li {
@@ -180,7 +176,7 @@ li > ul, li > ol {
 /* Task lists */
 ul.contains-task-list {
   list-style-type: none;
-  padding-left: 0.2em;
+  padding-inline-start: 0.2em;
 }
 
 li.task-list-item {
@@ -199,7 +195,7 @@ blockquote {
   margin: 1.4em 0;
   padding: 0.8em 1.2em;
   background-color: var(--blockquote-bg);
-  border-left: 4px solid var(--blockquote-border);
+  border-inline-start: 4px solid var(--blockquote-border);
   border-radius: 0 12px 12px 0;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   color: var(--text-color);
@@ -221,6 +217,8 @@ code {
 }
 
 pre {
+  direction: ltr;
+  text-align: left;
   position: relative;
   margin: 1.4em 0;
   background-color: var(--code-bg);
@@ -281,7 +279,7 @@ table {
 
 th, td {
   padding: 0.7em 1em;
-  text-align: left;
+  text-align: start;
   border-bottom: 1px solid var(--table-border);
   border-right: 1px solid var(--table-border);
 }

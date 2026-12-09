@@ -30,8 +30,4 @@ appearance) — the coordinator remembers what it last rendered, because a
 re-render wipes the selection and scroll position. Zoom is applied as its
 own call for the same reason.
 
-The reverse direction (page → Swift) does not carry edits — the preview
-is read-only, all edits happen in the source view — but it does carry
-`onTextSelected` (non-empty selections only) and `onSelectionAction`,
-which delivers a `PreviewSelectionRequest` when the floating bar over a
-selection is used.
+The page reports text selections and Ask, Explain and Improve actions. Double-clicking a content block opens its Markdown editor. Copy, delete and insertion actions use source offsets. Blank separators have no independent block IDs or toolbars.
