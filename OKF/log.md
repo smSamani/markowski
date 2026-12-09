@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Packaged the reviewed fixes for the stable 1.0.1 release.
+
 * Reviewed the 1.0 release findings around legacy credential recovery, utility menus, insertion controls, table indexing, Anthropic text history and release verification.
 
 * Released Markowski 1.0 with a stable GitHub Releases update channel and a universal macOS installer.

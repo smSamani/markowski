@@ -8,14 +8,20 @@ A native macOS workspace for reading and editing Markdown with an AI assistant a
 
 </div>
 
-## ✨ What’s New in 1.0
+## ✨ What’s New in 1.0.1
+
+- 🔑 Retry access from AI Settings if a key saved by an older version cannot migrate to Keychain.
+- 📝 Click anywhere on **Add block** in Preview. AI table edits now reject invalid row numbers and protect the header.
+- 💬 Anthropic text chats keep a marker for earlier image attachments. The app registers **Check for Updates** and **Keyboard Shortcuts** once each.
+
+### Highlights from 1.0
 
 - 📖 **Read in Persian and English.** Preview uses Vazir for document text, follows the direction of each passage, and keeps block controls within reach when the sidebars are open.
 - 📝 **Review AI edits one block at a time.** Select a passage, ask for a change and choose which edits to apply. If you keep typing while the assistant works, Markowski merges independent edits and flags conflicts.
 - 🔍 **Zoom the active document.** Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out and **⌘0** for actual size in Preview, Editor or Source. Find the other shortcuts under **Help → Keyboard Shortcuts**.
 - 📦 **Update in place.** Open **Markowski → Check for Updates…** to download and verify the latest stable installer. macOS Installer updates your copy in Applications.
 
-**[⬇️ Download Markowski for macOS](https://github.com/smSamani/markowski/releases/latest/download/Markowski-Update.pkg)** · [1.0 release notes](https://github.com/smSamani/markowski/releases/tag/v1.0.0) · [Product site](https://smsamani.github.io/markowski-site/)
+**[⬇️ Download Markowski for macOS](https://github.com/smSamani/markowski/releases/latest/download/Markowski-Update.pkg)** · [1.0.1 release notes](https://github.com/smSamani/markowski/releases/tag/v1.0.1) · [Product site](https://smsamani.github.io/markowski-site/)
 
 <div align="center">
 <img src="website/assets/screens/workspace.png" width="1000" alt="Markowski workspace with visual formatting, document preview, and AI assistant" />

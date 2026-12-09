@@ -1,12 +1,12 @@
-# Markowski 1.0.0
+# Markowski 1.0.1
 
 ## ✨ What’s New
 
-- 📖 Read Persian and English side by side in Preview. Vazir typography, paragraph direction and a quieter page layout carry through to the visual editor.
-- 📝 Ask the assistant to revise a selection, review each proposed block, and keep changes you typed while the answer was streaming. Undo or revert applied edits.
-- 💬 Read Persian and English step-by-step answers in the AI sidebar, resize it while you work and jump from citations to passages in the document.
-- 🔍 Zoom Preview, Editor and Source with **⌘+**, **⌘−** and **⌘0**. Open **Help → Keyboard Shortcuts** for the full reference.
-- 📦 Install and update Markowski in Applications with the same package. **Check for Updates…** follows stable releases and verifies the downloaded installer.
+- 🔑 **Credential recovery.** AI Settings shows a retry action when Keychain access or migration fails. Older credentials remain recoverable until a secure write succeeds.
+- 📝 **More precise edits.** The full Add block button responds to clicks and the keyboard. AI table row edits protect the header and reject out-of-range inserts.
+- 💬 **Chat history.** Text-only Anthropic conversations preserve the place of earlier images and keep adjacent messages in order.
+- ⌨️ **Menus.** Check for Updates and Keyboard Shortcuts each appear once.
+- 📦 **Verified downloads.** The release workflow checks the complete set of installer and disk image hashes before publishing.
 
 ## 🍎 Install or upgrade
 
