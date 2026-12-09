@@ -144,6 +144,13 @@ final class MarkViewTests: XCTestCase {
         XCTAssertEqual(metadata.fileExtension, "md")
     }
 
+    @MainActor
+    func testObserveUtilityMenusInReleasedApp() throws {
+        let menu = try XCTUnwrap(NSApp.mainMenu)
+        let titles = menu.items.flatMap { $0.submenu?.items.map(\.title) ?? [] }
+        print("MARKOWSKI_MENU Updates=\(titles.filter { $0 == "Check for Updates…" }.count) Shortcuts=\(titles.filter { $0 == "Keyboard Shortcuts…" }.count)")
+    }
+
     func testKeychainService() {
         let testAccount = "test_acc_\(UUID().uuidString)"
         let testKey = "sk-test-123456"
