@@ -58,7 +58,7 @@ extension RichDocument {
     /// Throwing rather than silently no-op'ing matters: an assistant addressing
     /// a block that has since been deleted should surface that, not quietly do
     /// nothing.
-    func applying(_ operation: DocumentOperation) throws -> RichDocument {
+    func applying(_ operation: DocumentOperation, normalizing: Bool = true) throws -> RichDocument {
         var document = self
 
         switch operation {
@@ -217,15 +217,15 @@ extension RichDocument {
             }
         }
 
-        return document.normalized()
+        return normalizing ? document.normalized() : document
     }
 
     /// Applies a batch as one unit. If any step fails the document is left
     /// untouched, so a partly-applied assistant edit is impossible.
-    func applying(_ operations: [DocumentOperation]) throws -> RichDocument {
+    func applying(_ operations: [DocumentOperation], normalizing: Bool = true) throws -> RichDocument {
         var document = self
         for operation in operations {
-            document = try document.applying(operation)
+            document = try document.applying(operation, normalizing: normalizing)
         }
         return document
     }

@@ -17,7 +17,7 @@ struct AssistantHeaderButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.vazir(size: 12.5, weight: .medium))
                 .foregroundStyle(isEnabled ? MarkViewDesign.textSecondary : MarkViewDesign.textSecondary.opacity(0.4))
                 .frame(width: 26, height: 26)
                 .background(
@@ -75,14 +75,14 @@ struct ChatHistoryView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text("Chats")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.vazir(size: 13, weight: .semibold))
             Spacer(minLength: 8)
             Button {
                 aiService.startNewChat()
                 onClose()
             } label: {
                 Label("New Chat", systemImage: "square.and.pencil")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.vazir(size: 11.5, weight: .medium))
             }
             .buttonStyle(.borderless)
             .help("Start a fresh conversation")
@@ -95,12 +95,12 @@ struct ChatHistoryView: View {
         VStack(spacing: 7) {
             Spacer()
             Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 22))
+                .font(.vazir(size: 22))
                 .foregroundStyle(.tertiary)
             Text("No saved chats yet")
-                .font(.system(size: 12, weight: .medium))
+                .font(.vazir(size: 12, weight: .medium))
             Text("Conversations are kept here once you ask something.")
-                .font(.system(size: 10.5))
+                .font(.vazir(size: 10.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Spacer()
@@ -136,20 +136,20 @@ struct ChatHistoryView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Image(systemName: "internaldrive")
-                    .font(.system(size: 10.5))
+                    .font(.vazir(size: 10.5))
                     .foregroundStyle(.secondary)
                 Text("Attachments use \(report.attachmentSizeDescription)")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.vazir(size: 11, weight: .medium))
                 Spacer(minLength: 6)
                 if let lastReclaimed {
                     Text(lastReclaimed)
-                        .font(.system(size: 10))
+                        .font(.vazir(size: 10))
                         .foregroundStyle(.green)
                 }
             }
 
             Text("Images and files you send are stored once each, however many chats use them. Deleting a chat also deletes anything only it was using.")
-                .font(.system(size: 10))
+                .font(.vazir(size: 10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -220,7 +220,7 @@ private struct ChatHistoryRow: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(summary.title)
-                        .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                        .font(.vazir(size: 12, weight: isCurrent ? .semibold : .regular))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,18 +232,18 @@ private struct ChatHistoryRow: View {
                         if summary.attachmentCount > 0 {
                             Text("·")
                             Image(systemName: "paperclip")
-                                .font(.system(size: 8))
+                                .font(.vazir(size: 8))
                             Text(summary.attachmentSizeDescription)
                         }
                     }
-                    .font(.system(size: 10))
+                    .font(.vazir(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 }
 
                 if isCurrent {
                     Text("Open")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.vazir(size: 9, weight: .semibold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(MarkViewDesign.accent.opacity(0.18)))
@@ -254,7 +254,7 @@ private struct ChatHistoryRow: View {
                     confirmingDelete = true
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 10.5))
+                        .font(.vazir(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)

@@ -90,3 +90,11 @@ action verb ("should I", "rewrite", "summarize", …) are always sent on.
 (`true` for `.preparing/.thinking/.streaming/.validating/.applying`),
 and `activeTask: Task<Void, Never>?` holds the in-flight streaming task
 so a new request or a user-initiated cancel can supersede it.
+
+Superseding a request or changing the active chat invalidates its generation. A late stream cannot append to the replacement chat. Stop in the same chat can still commit partial prose. Stream termination cancels the provider producer task.
+
+A failed operation batch can be repaired once. The request keeps its captured document ID, baseline, selection, provider and handles. Both attempts share one task, so Stop or a session change covers either. Usage with provider evidence or partial output is recorded on exit. A repair is budgeted again before it starts. Test fixtures can inject providers, credentials and an isolated usage store.
+
+In selection-only mode the service validates an exact, unique UTF-8 range before sending. Only the excerpt is indexed for block handles and sent with the current prompt. The initial history is empty. A repair can refer to that attempt. The complete baseline stays on the device for Apply and Revert.
+
+Request preparation builds the Markdown snapshot and handle listing off the main actor. Operation proposals reuse original source bytes for surviving untouched blocks and gap bytes for surviving boundaries. Independent block replacements retain selectable patches in the saved proposal. Structural changes and edits that require a shared separator are reviewed together.

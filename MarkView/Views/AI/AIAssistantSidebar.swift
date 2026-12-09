@@ -17,7 +17,7 @@ enum MarkViewDesign {
     // The reading canvas and inspector share one quiet, opaque dark surface.
     // Glass remains reserved for window chrome so text contrast stays stable.
     static let canvas = adaptive(light: .windowBackgroundColor, dark: dark(28))
-    static let documentSurface = adaptive(light: .underPageBackgroundColor, dark: dark(28))
+    static let documentSurface = adaptive(light: .textBackgroundColor, dark: dark(28))
     static let sidebarSurface = adaptive(light: .windowBackgroundColor, dark: dark(28))
     static let sidebarHeaderSurface = adaptive(light: .controlBackgroundColor, dark: dark(28))
     static let composerSurface = adaptive(light: .textBackgroundColor, dark: dark(46))
@@ -156,18 +156,18 @@ struct AIAssistantSidebar: View {
 
     var externalSelectedText: String?
     var selectionRequest: PreviewSelectionRequest?
-    var onApplyEdit: ((String) -> Void)?
-    var onUndoLastEdit: (() -> Void)?
+    let onApplyProposal: (AIEditProposal) -> Void
+    let onRevertProposal: (AIEditProposal) -> Void
     var onNavigateToLocation: ((DocumentLocation) -> Void)?
     var onReviewEdit: ((AIEditProposal) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     @State private var inputPrompt = ""
+    @State private var selectionOnly = false
     @State private var lastPrompt = ""
     @State private var pinnedContext: PromptContext?
     @State private var composerFocusToken: UUID?
-    @State private var conflictError: String?
     @State private var isModelPickerPresented = false
     @State private var modelSearchQuery = ""
     @State private var attachments: [ComposerAttachment] = []
@@ -223,19 +223,6 @@ struct AIAssistantSidebar: View {
             reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.58),
             value: hasStartedConversation
         )
-        .alert("File changed", isPresented: Binding(
-            get: { conflictError != nil },
-            set: { if !$0 { conflictError = nil } }
-        )) {
-            Button("Apply Anyway") {
-                if let proposal = aiService.activeProposal {
-                    forceApplyProposal(proposal)
-                }
-            }
-            Button("Cancel", role: .cancel) { conflictError = nil }
-        } message: {
-            Text(conflictError ?? "The file changed while this proposal was being prepared.")
-        }
         .sheet(item: $editingPastedItem) { item in
             PastedTextEditorSheet(
                 title: item.title,
@@ -275,6 +262,12 @@ struct AIAssistantSidebar: View {
                 onClose: { previewingDocument = nil }
             )
         }
+        .font(.vazir(size: 13))
+        .onChange(of: selectionOnly) { _, _ in lastPrompt = "" }
+        .onChange(of: aiService.currentSessionID) { _, _ in
+            lastPrompt = ""
+            pinnedContext = nil
+        }
         .onChange(of: externalSelectedText) { _, newValue in
             pinContext(from: newValue, source: .document)
         }
@@ -308,7 +301,7 @@ struct AIAssistantSidebar: View {
                 .accessibilityHidden(true)
 
             Text("Markowski")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.vazir(size: 15, weight: .semibold))
                 .foregroundStyle(MarkViewDesign.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -366,7 +359,7 @@ struct AIAssistantSidebar: View {
                 }
             } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.vazir(size: 12.5, weight: .medium))
                     .foregroundStyle(MarkViewDesign.textSecondary)
                     .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
@@ -400,14 +393,14 @@ struct AIAssistantSidebar: View {
                     ModelProviderLogo(provider: model.provider, size: 19)
                 }
                 Text(aiService.selectedModel?.inspectorDisplayName ?? "Choose model")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.vazir(size: 12, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 if let model = aiService.selectedModel {
                     Text(compactTokens(tokenUsage.usage(for: model).totalTokens))
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.vazir(size: 9.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -416,7 +409,7 @@ struct AIAssistantSidebar: View {
                 }
 
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.vazir(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
         }
@@ -466,9 +459,9 @@ struct AIAssistantSidebar: View {
                     if filteredModels.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(aiService.modelPickerModels.isEmpty ? "No models connected" : "No matching models")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.vazir(size: 12, weight: .medium))
                             Text(aiService.modelPickerModels.isEmpty ? "Add an API key in AI Settings." : "Try a different search.")
-                                .font(.system(size: 11))
+                                .font(.vazir(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(10)
@@ -482,12 +475,12 @@ struct AIAssistantSidebar: View {
                                     ModelProviderLogo(provider: model.provider, size: 19)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(model.displayName)
-                                            .font(.system(size: 12))
+                                            .font(.vazir(size: 12))
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                         Text(modelUsageLabel(model))
-                                            .font(.system(size: 9.5, weight: .medium))
+                                            .font(.vazir(size: 9.5, weight: .medium))
                                             .foregroundStyle(.secondary)
                                     }
 
@@ -495,7 +488,7 @@ struct AIAssistantSidebar: View {
 
                                     if aiService.selectedModel?.id == model.id {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .semibold))
+                                            .font(.vazir(size: 11, weight: .semibold))
                                             .foregroundStyle(MarkViewDesign.accent)
                                     }
                                 }
@@ -519,7 +512,7 @@ struct AIAssistantSidebar: View {
                     openSettings()
                 }
                 .buttonStyle(.borderless)
-                .font(.system(size: 11.5))
+                .font(.vazir(size: 11.5))
 
                 Spacer()
 
@@ -569,14 +562,14 @@ struct AIAssistantSidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Image(systemName: "lock.shield")
-                    .font(.system(size: 26, weight: .medium))
+                    .font(.vazir(size: 26, weight: .medium))
                     .foregroundStyle(MarkViewDesign.accent)
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text("AI is ready when you are")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.vazir(size: 18, weight: .semibold))
                     Text("When you ask a question, the current document is sent to the model you choose. Nothing is sent until you submit a prompt.")
-                        .font(.system(size: 13))
+                        .font(.vazir(size: 13))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -598,14 +591,14 @@ struct AIAssistantSidebar: View {
     private func missingKeyView(for provider: AIProviderType) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "key")
-                .font(.system(size: 24, weight: .medium))
+                .font(.vazir(size: 24, weight: .medium))
                 .foregroundStyle(.secondary)
 
             Text("Connect \(provider.rawValue)")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.vazir(size: 16, weight: .semibold))
 
             Text("Add an API key in AI Settings to ask questions about this document.")
-                .font(.system(size: 13))
+                .font(.vazir(size: 13))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -627,7 +620,7 @@ struct AIAssistantSidebar: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(aiService.conversation) { message in
                             messageRow(message)
                         }
@@ -653,7 +646,7 @@ struct AIAssistantSidebar: View {
                         .padding(.vertical, 18)
                         .animation(
                             reduceMotion
-                                ? .easeOut(duration: 0.14)
+                                ? nil
                                 : .spring(response: 0.34, dampingFraction: 0.9, blendDuration: 0.08),
                             value: aiService.conversation.count
                         )
@@ -684,10 +677,10 @@ struct AIAssistantSidebar: View {
                 .accessibilityHidden(true)
 
             Text("Ask Markowski")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.vazir(size: 15, weight: .semibold))
 
             Text("Understand, rewrite, find, compare,\nor update anything in this file.")
-                .font(.system(size: 12.5))
+                .font(.vazir(size: 12.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
@@ -716,11 +709,11 @@ struct AIAssistantSidebar: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.vazir(size: 11.5, weight: .semibold))
                     .foregroundStyle(color)
                     .frame(width: 15)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.vazir(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
             }
         }
@@ -731,7 +724,7 @@ struct AIAssistantSidebar: View {
     private func userBubble(_ message: AIMessage) -> some View {
         let isRTL = TextDirection.isRightToLeft(message.content)
         return Text(message.content)
-            .font(isRTL ? .custom("IRANSansX-Regular", size: 13) : .system(size: 13))
+            .font(.vazir(size: 13))
             .foregroundStyle(MarkViewDesign.userText)
             .lineSpacing(2)
             .padding(.horizontal, 12)
@@ -841,7 +834,7 @@ struct AIAssistantSidebar: View {
                 composerFocusToken = UUID()
             } label: {
                 Label("Ask about this", systemImage: "text.bubble")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.vazir(size: 10.5, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -851,7 +844,7 @@ struct AIAssistantSidebar: View {
                 copyToPasteboard(message.content)
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.vazir(size: 10.5, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -879,7 +872,7 @@ struct AIAssistantSidebar: View {
             editProposalCard(proposal)
         case .status(let status):
             Label(status, systemImage: "checkmark.circle")
-                .font(.system(size: 12))
+                .font(.vazir(size: 12))
                 .foregroundStyle(.secondary)
         case .error(let error):
             errorView(error)
@@ -912,7 +905,7 @@ struct AIAssistantSidebar: View {
                 // motionless "Thinking…".
                 if let note = aiService.streamingProgressNote {
                     Label(note, systemImage: "square.and.pencil")
-                        .font(.system(size: 11.5))
+                        .font(.vazir(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -924,10 +917,10 @@ struct AIAssistantSidebar: View {
     private func errorView(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Couldn’t complete that request", systemImage: "exclamationmark.triangle")
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.vazir(size: 12.5, weight: .semibold))
                 .foregroundStyle(.primary)
             Text(message)
-                .font(.system(size: 12))
+                .font(.vazir(size: 12))
                 .foregroundStyle(.secondary)
             if !lastPrompt.isEmpty {
                 Button("Try Again") { submitPrompt(lastPrompt) }
@@ -951,16 +944,17 @@ struct AIAssistantSidebar: View {
     private func pendingActionView(_ proposal: AIEditProposal) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.badge.gearshape")
-                .font(.system(size: 12, weight: .medium))
+                .font(.vazir(size: 12, weight: .medium))
                 .foregroundStyle(MarkViewDesign.accent)
             Text("Edit ready to review")
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.vazir(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer()
             Button("Review") { onReviewEdit?(proposal) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            Button("Apply") { applyProposal(proposal) }
+            Button("Apply") { onApplyProposal(proposal) }
+                .disabled(!proposal.canApply)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
@@ -1008,6 +1002,18 @@ struct AIAssistantSidebar: View {
             if let context = pinnedContext {
                 promptContextView(context)
                     .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 4)))
+            }
+
+            if pinnedContext?.source == .document || selectionOnly {
+                Toggle("Send selection only", isOn: $selectionOnly)
+                    .toggleStyle(.checkbox)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("Send your prompt and the selected passage. Earlier messages and attachments are excluded.")
+                if selectionOnly && (pinnedContext?.source != .document || !attachments.isEmpty) {
+                    Text("Select a passage in the document and remove attachments to send.")
+                        .font(.custom("Vazir-Regular", size: 11, relativeTo: .caption))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             VStack(spacing: 0) {
@@ -1060,7 +1066,7 @@ struct AIAssistantSidebar: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .foregroundStyle(.primary)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.vazir(size: 12.5, weight: .medium))
                     .help("Attach an image, or a document — PDF, Word, spreadsheet, or text")
 
                     Spacer(minLength: 0)
@@ -1070,7 +1076,7 @@ struct AIAssistantSidebar: View {
                             aiService.cancelRequest()
                         } label: {
                             Image(systemName: "stop.fill")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.vazir(size: 10, weight: .bold))
                                 .frame(width: 24, height: 24)
                                 .background(MarkViewDesign.accent)
                                 .foregroundStyle(.white)
@@ -1106,7 +1112,7 @@ struct AIAssistantSidebar: View {
                         )
                         .overlay {
                             Label("Drop image to attach", systemImage: "photo.badge.plus")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.vazir(size: 12, weight: .medium))
                                 .foregroundStyle(MarkViewDesign.accent)
                         }
                         .allowsHitTesting(false)
@@ -1212,7 +1218,7 @@ struct AIAssistantSidebar: View {
     private var canSubmitPrompt: Bool {
         // A half-decoded image would be sent as nothing, so hold the send
         // button until every attachment has resolved.
-        guard !isPreparingAttachment else { return false }
+        guard !isPreparingAttachment, !selectionOnly || (pinnedContext?.source == .document && attachments.isEmpty) else { return false }
         let hasSendableAttachment = attachments.contains { attachment in
             switch attachment {
             case .image, .pastedText, .textFile, .document: return true
@@ -1227,7 +1233,7 @@ struct AIAssistantSidebar: View {
             submitCurrentPrompt()
         } label: {
             Image(systemName: "arrow.up")
-                .font(.system(size: 12, weight: .bold))
+                .font(.vazir(size: 12, weight: .bold))
                 .frame(width: 28, height: 28)
                 .background(
                     canSubmitPrompt
@@ -1443,17 +1449,17 @@ struct AIAssistantSidebar: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: context.source.symbol)
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.vazir(size: 9.5, weight: .semibold))
                     Text(context.source.label)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.vazir(size: 10.5, weight: .semibold))
                     Text("· \(context.characterCount) chars")
-                        .font(.system(size: 10.5))
+                        .font(.vazir(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(MarkViewDesign.accent)
 
                 Text(context.text)
-                    .font(.system(size: 11.5))
+                    .font(.vazir(size: 11.5))
                     .foregroundStyle(.primary)
                     .lineLimit(6)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1467,7 +1473,7 @@ struct AIAssistantSidebar: View {
                     pinnedContext = nil
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.vazir(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
@@ -1488,7 +1494,7 @@ struct AIAssistantSidebar: View {
                         onNavigateToLocation?(location)
                     } label: {
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.vazir(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 20, height: 20)
                             .contentShape(Rectangle())
@@ -1513,35 +1519,42 @@ struct AIAssistantSidebar: View {
     }
 
     private func editProposalCard(_ proposal: AIEditProposal) -> some View {
-        let diff = DiffEngine.computeDiff(original: documentText, modified: proposal.updatedDocument)
-
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Image(systemName: proposalStatusSymbol(proposal.status))
                     .foregroundStyle(proposal.status == .applied ? .green : MarkViewDesign.accent)
                 Text(proposalStatusTitle(proposal.status))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.vazir(size: 12.5, weight: .semibold))
                 Spacer()
             }
 
             if proposal.status == .pending {
                 Text(proposal.summary)
-                    .font(.system(size: 12.5))
+                    .font(.vazir(size: 12.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
 
                 // A scoped edit can say what it touches before showing a
                 // single character of diff.
-                if !proposal.changes.isEmpty {
+                if let edits = proposal.blockChanges {
+                    ForEach(edits.indices, id: \.self) { index in
+                        Toggle(edits[index].label, isOn: Binding(
+                            get: { edits[index].included },
+                            set: { aiService.includeBlock(at: index, included: $0, in: proposal) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(.custom("Vazir-Regular", size: 12, relativeTo: .callout))
+                    }
+                } else if !proposal.changes.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(proposal.changes.prefix(5).enumerated()), id: \.offset) { _, change in
                             HStack(alignment: .top, spacing: 5) {
                                 Image(systemName: "arrow.turn.down.right")
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .font(.vazir(size: 8.5, weight: .semibold))
                                     .foregroundStyle(MarkViewDesign.accent.opacity(0.8))
                                     .padding(.top, 2)
                                 Text(change)
-                                    .font(.system(size: 11))
+                                    .font(.vazir(size: 11))
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
@@ -1549,7 +1562,7 @@ struct AIAssistantSidebar: View {
                         }
                         if proposal.changes.count > 5 {
                             Text("and \(proposal.changes.count - 5) more")
-                                .font(.system(size: 10.5))
+                                .font(.vazir(size: 10.5))
                                 .foregroundStyle(.tertiary)
                                 .padding(.leading, 14)
                         }
@@ -1558,41 +1571,29 @@ struct AIAssistantSidebar: View {
                 }
 
                 HStack(spacing: 10) {
-                    Text("+\(diff.additions)")
-                        .foregroundStyle(.green)
-                    Text("−\(diff.deletions)")
-                        .foregroundStyle(.red)
                     Spacer()
                     Button("Review Changes") { onReviewEdit?(proposal) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("Discard") { aiService.discardProposal() }
+                    Button("Discard") { aiService.discardProposal(proposal) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("Apply") { applyProposal(proposal) }
+                    Button("Apply") { onApplyProposal(proposal) }
+                        .disabled(!proposal.canApply)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                 }
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.vazir(size: 11.5, weight: .medium))
             } else {
                 Text(proposalStatusDetail(proposal.status))
-                    .font(.system(size: 12))
+                    .font(.vazir(size: 12))
                     .foregroundStyle(.secondary)
 
-                if proposal.status == .applied && proposal.id == latestAppliedProposalID {
+                if proposal.status == .applied && proposal.originalDocument != nil && proposal.id == latestAppliedProposalID {
                     HStack(spacing: 8) {
                         Spacer()
                         Button {
-                            onUndoLastEdit?()
-                            aiService.markProposalReverted(proposal)
-                        } label: {
-                            Label("Undo", systemImage: "arrow.uturn.backward")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button {
-                            revertProposal(proposal)
+                            onRevertProposal(proposal)
                         } label: {
                             Label("Revert", systemImage: "arrow.counterclockwise")
                         }
@@ -1653,12 +1654,6 @@ struct AIAssistantSidebar: View {
         }
     }
 
-    private func revertProposal(_ proposal: AIEditProposal) {
-        guard let originalDocument = proposal.originalDocument else { return }
-        onApplyEdit?(originalDocument)
-        aiService.markProposalReverted(proposal)
-    }
-
     private func submitCurrentPrompt() {
         guard canSubmitPrompt else { return }
 
@@ -1693,8 +1688,9 @@ struct AIAssistantSidebar: View {
         using context: PromptContext? = nil,
         images: [AIImageAttachment] = []
     ) {
-        lastPrompt = prompt
         let effectiveContext = context ?? pinnedContext
+        guard !selectionOnly || (effectiveContext?.source == .document && images.isEmpty && attachments.isEmpty) else { return }
+        lastPrompt = prompt
 
         // Only a *document* selection may be handed over as `selectedText`:
         // that parameter tells the model to confine its edit to that passage,
@@ -1726,22 +1722,9 @@ struct AIAssistantSidebar: View {
             selectedText: documentSelection,
             documentType: fileExtension,
             fileURL: fileURL,
-            images: images
+            images: images,
+            selectionOnly: selectionOnly
         )
-    }
-
-    private func applyProposal(_ proposal: AIEditProposal) {
-        if DocumentSafetyService.hasFileChangedExternally(fileURL: fileURL, originalHash: proposal.originalHash) {
-            conflictError = "The file on disk changed after this proposal was prepared. Review it before applying."
-            return
-        }
-        forceApplyProposal(proposal)
-    }
-
-    private func forceApplyProposal(_ proposal: AIEditProposal) {
-        aiService.currentState = .applying
-        onApplyEdit?(proposal.updatedDocument)
-        aiService.markProposalApplied(proposal)
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
@@ -1792,7 +1775,7 @@ private struct PromptEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.backgroundColor = .clear
         textView.textColor = .labelColor
-        textView.font = .systemFont(ofSize: 15)
+        textView.font = MarkowskiTypography.font(size: 15)
         textView.textContainerInset = NSSize(width: 5, height: 5)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(
@@ -1849,8 +1832,8 @@ private struct PromptEditor: NSViewRepresentable {
 
         if textView.string != text {
             updateTextView(textView, with: text)
+            applyTypography(to: textView)
         }
-        applyTypography(to: textView)
 
         if let focusToken, context.coordinator.lastFocusToken != focusToken {
             context.coordinator.lastFocusToken = focusToken
@@ -2071,18 +2054,18 @@ private struct ReferenceCard: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.vazir(size: 11, weight: .semibold))
                     .foregroundStyle(MarkViewDesign.accent)
                     .frame(width: 16, height: 18)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(reference.title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.vazir(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if let preview = reference.preview, !preview.isEmpty {
                         Text(preview)
-                            .font(.system(size: 11.5))
+                            .font(.vazir(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -2123,11 +2106,11 @@ private struct ThinkingRow: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "sparkles")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.vazir(size: 12, weight: .semibold))
                 .foregroundStyle(MarkViewDesign.accent)
                 .opacity(reduceMotion ? 0.85 : (isPulsing ? 1 : 0.45))
             Text("Thinking…")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.vazir(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
         }
         .onAppear {

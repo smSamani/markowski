@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 enum ViewMode: String, CaseIterable, Identifiable {
@@ -39,13 +40,13 @@ struct DocumentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("documentViewMode") private var storedViewMode = ViewMode.editor.rawValue
-    @State private var zoomLevel = 1.0
+    @State private var zoomPercent = 100
+    private var zoomLevel: Double { Double(zoomPercent) / 100 }
     @State private var fontSize: CGFloat = 13
     @State private var selectedText: String?
     @State private var selectionRequest: PreviewSelectionRequest?
     @State private var refreshTrigger = UUID()
-    @State private var dragStartWidth: Double?
-    @State private var formatDragStartWidth: Double?
+    @State private var proposalConflict: String?
     @State private var formatNotice: String?
     @State private var formatNoticeToken = UUID()
     /// The text we last knew was on disk, for telling our own autosave apart
@@ -74,44 +75,23 @@ struct DocumentView: View {
 
             HStack(spacing: 0) {
                 if showFormatSidebar {
-                    FormattingSidebar(
-                        tableContext: currentTableContext,
-                        hasSelection: currentEditRange.length > 0,
-                        notice: formatNotice,
-                        selectionContainsPersian: PersianTextTools.containsPersian(currentScopeText),
-                        persianIssues: persianIssues,
-                        persianDigitCounts: persianDigitCounts,
-                        onCommand: applyFormatCommand,
-                        onClose: {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.84, blendDuration: 0.08)) {
-                                showFormatSidebar = false
+                    ResizableInspector(edge: .leading, storedWidth: $storedFormatSidebarWidth,
+                                       bounds: formatSidebarMinimumWidth...formatSidebarMaximumWidth) {
+                        FormattingSidebar(
+                            tableContext: currentTableContext,
+                            hasSelection: currentEditRange.length > 0,
+                            notice: formatNotice,
+                            selectionContainsPersian: PersianTextTools.containsPersian(currentScopeText),
+                            persianIssues: persianIssues,
+                            persianDigitCounts: persianDigitCounts,
+                            onCommand: applyFormatCommand,
+                            onClose: {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.84, blendDuration: 0.08)) {
+                                    showFormatSidebar = false
+                                }
                             }
-                        }
-                    )
-                    .frame(width: formatSidebarWidth)
-                    .background(MarkViewDesign.sidebarSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(MarkViewDesign.strongBorder, lineWidth: 0.8)
-                            .allowsHitTesting(false)
-                    )
-                    .shadow(color: MarkViewDesign.shadow.opacity(0.58), radius: 14, y: 5)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-
-                    // Dragging right widens a leading panel, so the translation
-                    // is added here where the trailing inspector subtracts it.
-                    InspectorResizeHandle { translation in
-                        if formatDragStartWidth == nil {
-                            formatDragStartWidth = formatSidebarWidth
-                        }
-                        let startingWidth = formatDragStartWidth ?? formatSidebarWidth
-                        formatSidebarWidth = startingWidth + Double(translation)
-                    } onEnded: {
-                        formatDragStartWidth = nil
-                        storedFormatSidebarWidth = formatSidebarWidth
+                        )
                     }
-                    .padding(.horizontal, 4)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
@@ -126,57 +106,31 @@ struct DocumentView: View {
                     .shadow(color: MarkViewDesign.shadow.opacity(0.58), radius: 14, y: 5)
 
                 if showAISidebar {
-                    InspectorResizeHandle { translation in
-                        if dragStartWidth == nil {
-                            dragStartWidth = inspectorWidth
-                        }
-                        let startingWidth = dragStartWidth ?? inspectorWidth
-                        inspectorWidth = startingWidth - Double(translation)
-                    } onEnded: {
-                        dragStartWidth = nil
-                        storedInspectorWidth = inspectorWidth
+                    ResizableInspector(edge: .trailing, storedWidth: $storedInspectorWidth,
+                                       bounds: inspectorMinimumWidth...inspectorMaximumWidth) {
+                        AIAssistantSidebar(
+                            aiService: aiService,
+                            documentText: $document.text,
+                            fileURL: fileURL,
+                            fileExtension: fileExtension,
+                            externalSelectedText: selectedText,
+                            selectionRequest: selectionRequest,
+                            onApplyProposal: applyProposal,
+                            onRevertProposal: revertProposal,
+                            onNavigateToLocation: { location in
+                                navigator.navigateToLocation(
+                                    location,
+                                    text: document.text,
+                                    viewMode: viewMode,
+                                    reduceMotion: reduceMotion
+                                )
+                            },
+                            onReviewEdit: { proposal in
+                                reviewProposal(proposal)
+                            }
+                        )
                     }
-                    .padding(.horizontal, 4)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-
-                    AIAssistantSidebar(
-                        aiService: aiService,
-                        documentText: $document.text,
-                        fileURL: fileURL,
-                        fileExtension: fileExtension,
-                        externalSelectedText: selectedText,
-                        selectionRequest: selectionRequest,
-                        onApplyEdit: { updatedText in
-                            applyEditWithUndo(updatedText)
-                        },
-                        onUndoLastEdit: {
-                            undoLastEdit()
-                        },
-                        onNavigateToLocation: { location in
-                            navigator.navigateToLocation(
-                                location,
-                                text: document.text,
-                                viewMode: viewMode,
-                                reduceMotion: reduceMotion
-                            )
-                        },
-                        onReviewEdit: { proposal in
-                            reviewProposal(proposal)
-                        }
-                    )
-                    .frame(width: inspectorWidth)
-                    .background(MarkViewDesign.sidebarSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(MarkViewDesign.strongBorder, lineWidth: 0.8)
-                            .allowsHitTesting(false)
-                    )
-                    .shadow(color: MarkViewDesign.shadow.opacity(0.58), radius: 14, y: 5)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .trailing).combined(with: .opacity)
-                    ))
                 }
             }
             .padding(10)
@@ -233,7 +187,7 @@ struct DocumentView: View {
                 .disabled(zoomLevel <= 0.5)
 
                 Button(action: zoomReset) {
-                    Text("\(Int(zoomLevel * 100))%")
+                    Text("\(zoomPercent)%")
                         .font(.caption.monospacedDigit())
                 }
                 .help("Actual Size (⌘0)")
@@ -243,6 +197,7 @@ struct DocumentView: View {
                     Label("Zoom In", systemImage: "plus.magnifyingglass")
                 }
                 .help("Zoom In (⌘+)")
+                .disabled(zoomPercent >= 250)
 
                 Button(action: reloadDocument) {
                     Label("Reload", systemImage: externalChangeAvailable
@@ -250,8 +205,8 @@ struct DocumentView: View {
                           : "arrow.clockwise")
                 }
                 .help(externalChangeAvailable
-                      ? "This file changed on disk while you had unsaved edits. Reload to take the version on disk and discard yours (⌘R)"
-                      : "Reload Document (⌘R)")
+                      ? "This file changed on disk while you had unsaved edits. Reload to take the version on disk and discard yours"
+                      : "Reload Document")
                 .foregroundStyle(externalChangeAvailable ? Color.orange : Color.primary)
 
                 Button {
@@ -264,6 +219,18 @@ struct DocumentView: View {
                 .help("Markowski (⌘⌥A)")
             }
         }
+        .alert("Document change paused", isPresented: Binding(
+            get: { proposalConflict != nil },
+            set: { if !$0 { proposalConflict = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(proposalConflict ?? "")
+        }
+        .focusedSceneValue(\.documentZoom, DocumentZoomCommands(
+            percent: zoomPercent, zoomIn: zoomIn, zoomOut: zoomOut,
+            reset: zoomReset
+        ))
         .background(keyboardShortcuts)
         .background(MarkViewWindowConfigurator())
         .onAppear {
@@ -325,6 +292,7 @@ struct DocumentView: View {
                     // Markdown is only what it is saved as.
                     RichTextCanvas(
                         markdown: $document.text,
+                        zoomLevel: zoomLevel,
                         onSelectionChange: { selection in
                             selectedText = selection
                         },
@@ -397,14 +365,14 @@ struct DocumentView: View {
                         if let proposal = aiService.activeProposal, proposal.status == .pending {
                             AIDiffView(
                                 summary: proposal.summary,
-                                originalText: document.text,
+                                originalText: proposal.originalDocument ?? document.text,
                                 proposedText: proposal.updatedDocument,
+                                canApply: proposal.canApply,
                                 onAccept: {
-                                    applyEditWithUndo(proposal.updatedDocument)
-                                    aiService.markProposalApplied(proposal)
+                                    applyProposal(proposal)
                                 },
                                 onReject: {
-                                    aiService.discardProposal()
+                                    aiService.discardProposal(proposal)
                                 }
                             )
                             .padding(12)
@@ -413,7 +381,8 @@ struct DocumentView: View {
 
                         SourceView(
                             text: $document.text,
-                            fontSize: fontSize * zoomLevel,
+                            fontSize: fontSize,
+                            zoomLevel: zoomLevel,
                             navigator: navigator,
                             onTextSelected: { selection in
                                 selectedText = selection
@@ -446,6 +415,10 @@ struct DocumentView: View {
 
     private var keyboardShortcuts: some View {
         ZStack {
+            Button("Zoom In") { zoomIn() }
+                .keyboardShortcut("=")
+                .hidden()
+
             Button("") {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                     navigator.isSearchPresented = true
@@ -509,28 +482,16 @@ struct DocumentView: View {
         fileURL?.pathExtension.lowercased() ?? "md"
     }
 
-    private var inspectorWidth: CGFloat {
-        get { CGFloat(min(max(storedInspectorWidth, inspectorMinimumWidth), inspectorMaximumWidth)) }
-        nonmutating set { storedInspectorWidth = Double(min(max(newValue, inspectorMinimumWidth), inspectorMaximumWidth)) }
-    }
-
-    private var formatSidebarWidth: CGFloat {
-        get { CGFloat(min(max(storedFormatSidebarWidth, formatSidebarMinimumWidth), formatSidebarMaximumWidth)) }
-        nonmutating set {
-            storedFormatSidebarWidth = Double(min(max(newValue, formatSidebarMinimumWidth), formatSidebarMaximumWidth))
-        }
-    }
-
     private func zoomIn() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = min(zoomLevel + 0.15, 2.5) }
+        zoomPercent = min(zoomPercent + 15, 250)
     }
 
     private func zoomOut() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = max(zoomLevel - 0.15, 0.5) }
+        zoomPercent = max(zoomPercent - 15, 50)
     }
 
     private func zoomReset() {
-        withAnimation(.easeOut(duration: 0.12)) { zoomLevel = 1.0 }
+        zoomPercent = 100
     }
 
     private func reloadDocument() {
@@ -713,10 +674,47 @@ struct DocumentView: View {
         return "\(base) diagram.\(format.fileExtension)"
     }
 
+    private func applyProposal(_ proposal: AIEditProposal) {
+        guard proposal.canApply, canChangeDocument(for: proposal) else { return }
+        let before = document.text
+        switch proposal.textToApply(onto: before) {
+        case .merged(let merged):
+            if !merged.utf8.elementsEqual(before.utf8) { applyEditWithUndo(merged) }
+            aiService.markProposalApplied(proposal, before: before, after: merged)
+        case .conflict:
+            proposalConflict = "Your edits overlap this proposal. Ask for a new proposal based on the current text."
+        }
+    }
+
+    private func revertProposal(_ proposal: AIEditProposal) {
+        guard canChangeDocument(for: proposal) else { return }
+        switch proposal.textToRevert(from: document.text) {
+        case .merged(let merged):
+            if !merged.utf8.elementsEqual(document.text.utf8) { applyEditWithUndo(merged) }
+            aiService.markProposalReverted(proposal)
+        case .conflict:
+            proposalConflict = "Newer edits overlap this change. Review them in Source before reverting."
+        }
+    }
+
+    private func canChangeDocument(for proposal: AIEditProposal) -> Bool {
+        guard aiService.owns(proposal, fileURL: fileURL) else {
+            proposalConflict = proposal.sourceDocumentID == nil
+                ? "This older proposal has no linked document. Request it again in this document."
+                : "This proposal belongs to another document. Open the original file or request a new edit here."
+            return false
+        }
+        proposalConflict = DocumentSafetyService.diskConflict(currentText: document.text,
+            fileURL: fileURL, lastSyncedText: lastSyncedText)
+        return proposalConflict == nil
+    }
+
     private func reviewProposal(_ proposal: AIEditProposal) {
+        aiService.activeProposal = proposal
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
             viewMode = .source
         }
+        guard aiService.owns(proposal, fileURL: fileURL) else { return }
         let firstChangedLine = DiffEngine.firstChangedLine(original: document.text, modified: proposal.updatedDocument)
         navigator.scrollSourceToLine(firstChangedLine)
     }
@@ -1107,48 +1105,77 @@ struct DocumentView: View {
         document.text = newText
     }
 
-    private func undoLastEdit() {
-        guard undoManager?.canUndo == true else { return }
-        undoManager?.undo()
-    }
 }
 
-private struct InspectorResizeHandle: View {
-    let onChanged: (CGFloat) -> Void
-    let onEnded: () -> Void
-    @State private var isHovered = false
-    @State private var isDragging = false
+/// Only this layout owns live drag updates. The document and inspector
+/// content are supplied by the parent and the preference is committed on release.
+private struct ResizableInspector<Content: View>: View {
+    let edge: HorizontalEdge
+    @Binding var storedWidth: Double
+    let bounds: ClosedRange<Double>
+    @ViewBuilder let content: Content
+    @GestureState private var translation: CGFloat = 0
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func width(for delta: CGFloat) -> CGFloat {
+        let start = min(max(storedWidth, bounds.lowerBound), bounds.upperBound)
+        let value = start + (edge == .leading ? delta : -delta)
+        return min(max(value, bounds.lowerBound), bounds.upperBound)
+    }
 
     var body: some View {
-        Color.clear
-            .frame(width: 12)
-            .overlay(alignment: .center) {
+        HStack(spacing: 0) {
+            if edge == .trailing { handle }
+            content
+                .frame(width: width(for: translation))
+                .background(MarkViewDesign.sidebarSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(MarkViewDesign.strongBorder, lineWidth: 0.8)
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: MarkViewDesign.shadow.opacity(0.58), radius: 14, y: 5)
+            if edge == .leading { handle }
+        }
+    }
+
+    private var handle: some View {
+        let active = translation != 0
+        let label = edge == .leading ? "Resize Formatting Panel" : "Resize AI Inspector"
+        return Color.clear
+            .frame(width: 20)
+            .overlay {
                 Capsule()
-                    .fill(Color.white.opacity(isDragging ? 0.98 : 0.86))
-                    .frame(width: isDragging ? 6 : 5, height: isDragging ? 52 : 44)
-                    .overlay(Capsule().strokeBorder(Color.black.opacity(0.16), lineWidth: 0.6))
-                    .shadow(color: Color.black.opacity(0.34), radius: 5, y: 2)
-                    .scaleEffect(isHovered || isDragging ? 1 : 0.72)
-                    .opacity(isHovered || isDragging ? 1 : 0)
+                    .fill(active ? MarkViewDesign.accent : Color.secondary)
+                    .frame(width: active ? 4 : 3, height: active ? 48 : 32)
+                    .opacity(active || hovered ? 1 : 0.25)
+                    .shadow(color: active ? MarkViewDesign.accent.opacity(0.28) : .clear, radius: 3)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: active)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        isDragging = true
-                        onChanged(value.translation.width)
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($translation) { value, state, transaction in
+                        transaction.animation = nil
+                        state = value.translation.width
                     }
-                    .onEnded { _ in
-                        isDragging = false
-                        onEnded()
-                    }
+                    .onEnded { storedWidth = width(for: $0.translation.width) }
             )
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovered)
-            .animation(.spring(response: 0.22, dampingFraction: 0.76), value: isDragging)
-            .onHover { isHovered = $0 }
-            .help("Resize AI Inspector")
-            .accessibilityLabel("Resize AI Inspector")
+            .onHover { hovered = $0 }
+            .accessibilityLabel(Text(label))
+            .accessibilityAdjustableAction { direction in
+                let increment: CGFloat = edge == .leading ? 16 : -16
+                switch direction {
+                case .increment: storedWidth = width(for: increment)
+                case .decrement: storedWidth = width(for: -increment)
+                @unknown default: break
+                }
+            }
+            .help(Text(label))
     }
 }
 
@@ -1260,5 +1287,28 @@ private struct MarkViewMaterialBackdrop: NSViewRepresentable {
         nsView.material = .underWindowBackground
         nsView.blendingMode = .behindWindow
         nsView.state = .active
+    }
+}
+
+/// Magnify the existing text surface so zooming preserves text storage, undo and selection.
+final class DocumentZoomScrollView: NSScrollView {
+    private var requestedZoom: CGFloat?
+
+    func displayZoom(_ factor: CGFloat, animated: Bool) {
+        guard requestedZoom != factor else { return }
+        if requestedZoom == nil {
+            minMagnification = 0.5
+            maxMagnification = 2.5
+        }
+        requestedZoom = factor
+        if animated, window != nil {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.17
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animator().magnification = factor
+            }
+        } else {
+            magnification = factor
+        }
     }
 }

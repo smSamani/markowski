@@ -51,7 +51,7 @@ final class OpenAICompatibleProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let producer = Task {
                 do {
                     var request = self.request(path: "chat/completions", apiKey: apiKey)
                     request.httpMethod = "POST"
@@ -122,6 +122,7 @@ final class OpenAICompatibleProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
 

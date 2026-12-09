@@ -22,7 +22,7 @@ ln -s /Applications "$staging_dir/Applications"
 rm -f "$output_path"
 
 hdiutil create \
-  -volname "Markowski Beta" \
+  -volname "Markowski" \
   -srcfolder "$staging_dir" \
   -format UDZO \
   -imagekey zlib-level=9 \

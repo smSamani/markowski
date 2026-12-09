@@ -67,7 +67,7 @@ final class GeminiProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         return AsyncThrowingStream { continuation in
-            Task {
+            let producer = Task {
                 do {
                     let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(model.id):streamGenerateContent?alt=sse&key=\(apiKey)"
                     guard let url = URL(string: endpoint) else {
@@ -172,6 +172,7 @@ final class GeminiProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
 

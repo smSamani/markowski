@@ -2,9 +2,50 @@ import XCTest
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import WebKit
 @testable import MarkView
 
 final class MarkViewTests: XCTestCase {
+
+    @MainActor
+    func testNativeZoomPreservesDocumentAndSelection() {
+        let scroll = DocumentZoomScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 360))
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800))
+        text.string = "Selected text"
+        scroll.documentView = text
+        text.setSelectedRange(NSRange(location: 0, length: 8))
+        for factor: CGFloat in [1, 1.15, 2.5, 0.5, 1] {
+            scroll.displayZoom(factor, animated: false)
+            XCTAssertEqual(scroll.magnification, factor, accuracy: 0.001)
+            XCTAssertEqual(text.selectedRange(), NSRange(location: 0, length: 8))
+            XCTAssertEqual(text.string, "Selected text")
+        }
+    }
+
+    func testStableUpdateValidatesRepositoryVersionAndDigest() {
+        let url = URL(string: "https://github.com/smSamani/markowski/releases/download/v1.1.0/Markowski-Update.pkg")!
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let asset = SoftwareUpdates.Package(name: "Markowski-Update.pkg", browser_download_url: url, digest: digest)
+        XCTAssertTrue(SoftwareUpdates.isOfficial(asset, tag: "v1.1.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(asset, tag: "v1.0.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(.init(name: asset.name, browser_download_url: url, digest: nil), tag: "v1.1.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(.init(name: asset.name, browser_download_url: URL(string: "https://example.org/file.pkg")!, digest: digest), tag: "v1.1.0"))
+    }
+
+    func testOnlyNewerStableReleasesOfferTheirInstaller() throws {
+        let tag = "v1.10.0"
+        let asset = SoftwareUpdates.Package(name: "Markowski-Update.pkg",
+            browser_download_url: URL(string: "\(SoftwareUpdates.repository)/releases/download/\(tag)/Markowski-Update.pkg")!,
+            digest: "sha256:" + String(repeating: "c", count: 64))
+        let release = SoftwareUpdates.Release(tag_name: tag, draft: false, prerelease: false, assets: [asset])
+        guard case .download(let offered, _) = try release.offer(installedVersion: "1.9.0") else { return XCTFail("Upgrade missing") }
+        XCTAssertEqual(offered, tag)
+        for installed in ["1.10.0", "2.0.0"] {
+            guard case .current = try release.offer(installedVersion: installed) else { return XCTFail("Unexpected update") }
+        }
+        XCTAssertThrowsError(try SoftwareUpdates.Release(tag_name: tag, draft: false, prerelease: true, assets: [asset]).offer(installedVersion: "1.0.0"))
+        XCTAssertFalse(SoftwareUpdates.isStableTag("v1.10.0-beta.1"))
+    }
 
     func testPerModelPolicyCapabilities() {
         XCTAssertTrue(AIModelCatalog.supportsReasoningEffort(
@@ -37,6 +78,48 @@ final class MarkViewTests: XCTestCase {
         XCTAssertTrue(html.contains("rust: new Set"))
         XCTAssertTrue(css.contains(".syntax-keyword"))
         XCTAssertTrue(css.contains("pre[data-language]::before"))
+    }
+
+    @MainActor
+    func testWebKitReadsPersianAndEnglishOnTheSamePage() async throws {
+        final class Navigation: NSObject, WKNavigationDelegate {
+            let ready = XCTestExpectation(description: "Bundled reader loaded")
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                ready.fulfill()
+            }
+        }
+        let page = WKWebView(frame: CGRect(x: 0, y: 0, width: 760, height: 900))
+        let navigation = Navigation()
+        page.navigationDelegate = navigation
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "renderer", withExtension: "html"))
+        page.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        await fulfillment(of: [navigation.ready], timeout: 20)
+        let result = try await page.callAsyncJavaScript("""
+            await renderDocument(source, 'md', false);
+            const blocks = document.querySelectorAll('#content > .mv-block');
+            return Array.from(blocks, block => getComputedStyle(block.firstElementChild).direction);
+            """, arguments: ["source": "# گزارش\n\n**یادداشت** روزانه\n\nEnglish paragraph\n\n- کار اول\n- کار دوم"],
+            in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [String], ["rtl", "rtl", "ltr", "rtl"])
+    }
+
+    func testNamedStepChainsRenderInBothDirectionsAndKeepCodeLiteral() {
+        let persian = #"$$\text{تماس مرتبط} \leftarrow \text{پیگیری مسئول‌دار} \leftarrow \text{نوبت}$$"#
+        let english = #"$$\text{Relevant Contact} \rightarrow \text{Follow-up} \rightarrow \text{Visit}$$"#
+        XCTAssertEqual(AITextChain.readable(persian), "تماس مرتبط ← پیگیری مسئول‌دار ← نوبت")
+        XCTAssertEqual(AITextChain.readable(english), "Relevant Contact → Follow-up → Visit")
+        XCTAssertEqual(AITextChain.readable("`" + english + "`"), "`" + english + "`")
+        XCTAssertEqual(AITextChain.readable(#"$$\frac{a}{b}$$"#), #"$$\frac{a}{b}$$"#)
+        XCTAssertEqual(AITextChain.readable(english.replacingOccurrences(of: " \\rightarrow", with: "\n\\rightarrow")),
+                       "Relevant Contact → Follow-up → Visit")
+    }
+
+    @MainActor
+    func testBundledVazirIsUsedForPersianAndEnglish() {
+        for text in ["سلام", "Markowski"] {
+            XCTAssertEqual(MarkowskiTypography.font(size: 14, weight: .regular, for: text).fontName, "Vazir-Regular")
+            XCTAssertEqual(MarkowskiTypography.font(size: 18, weight: .bold, for: text).fontName, "Vazir-Bold")
+        }
     }
 
     func testDocumentReadableContentTypes() {
@@ -78,6 +161,21 @@ final class MarkViewTests: XCTestCase {
         }
     }
 
+    func testLegacyProviderKeyMigratesAndCanBeReplaced() throws {
+        let account = "migration-test-\(UUID().uuidString)"
+        let legacy = "secure_\(account)"
+        defer {
+            try? KeychainService.shared.deleteKey(forAccount: account)
+            UserDefaults.standard.removeObject(forKey: legacy)
+        }
+        UserDefaults.standard.set(Data("old-test-value".utf8).base64EncodedString(), forKey: legacy)
+        XCTAssertEqual(KeychainService.shared.getKey(forAccount: account), "old-test-value")
+        XCTAssertNil(UserDefaults.standard.object(forKey: legacy))
+        try KeychainService.shared.saveKey("new-test-value", forAccount: account)
+        XCTAssertEqual(KeychainService.shared.getKey(forAccount: account), "new-test-value")
+        XCTAssertNil(UserDefaults.standard.object(forKey: legacy))
+    }
+
     func testDiffEngine() {
         let orig = "Line 1\nLine 2\nLine 3"
         let mod = "Line 1\nLine 2 Modified\nLine 3\nLine 4"
@@ -95,6 +193,24 @@ final class MarkViewTests: XCTestCase {
 
         XCTAssertEqual(hash1, hash2)
         XCTAssertNotEqual(hash1, hash3)
+    }
+
+    func testProposalGuardIncludesUnsavedEditsAndUnreadableFiles() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        func conflict(_ current: String, _ file: URL?) -> String? {
+            DocumentSafetyService.diskConflict(currentText: current,
+                                              fileURL: file, lastSyncedText: "saved")
+        }
+        XCTAssertNil(conflict("draft", nil))
+        XCTAssertNil(conflict("draft plus newer edits", nil), "Unsaved edits are checked by the three-way merge")
+        XCTAssertNotNil(conflict("draft", url))
+        try "saved".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNil(conflict("draft", url), "Autosave can lag behind the live draft")
+        try "draft".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNil(conflict("draft", url))
+        try "external change".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertNotNil(conflict("draft", url))
     }
 
     func testMermaidValidation() {
@@ -302,7 +418,7 @@ final class MarkViewTests: XCTestCase {
         // document — see AIOperationTests.
         XCTAssertTrue(instruction.contains("document_operations"))
         XCTAssertTrue(instruction.contains("3., 2., 1."))
-        XCTAssertTrue(instruction.contains("verify that the complete updated document actually contains the requested result"))
+        XCTAssertTrue(instruction.contains("verify that your operations actually produce the requested result"))
     }
 
     func testEditProposalKeepsOriginalDocumentForRevert() {
@@ -366,6 +482,40 @@ final class MarkViewTests: XCTestCase {
             heading.intrinsicContentSize.height,
             "A wrapped paragraph must be taller than a one-line heading"
         )
+    }
+
+    /// Exercise the same native TextKit blocks and width range used by the AI inspector.
+    @MainActor
+    func testContinuousReplyResizePreservesSelectionAndReflowsText() throws {
+        let prose = Array(repeating: "پاسخ آزمایشی دربارهٔ نتیجهٔ بررسی و تغییرات بعدی.", count: 12).joined(separator: " ")
+        let markdown = (1...10).map { "## بخش \($0)\n\n" + prose }.joined(separator: "\n\n")
+        let hosting = NSHostingView(rootView: MarkdownBlocksView(markdown: markdown))
+        func resize(_ width: Int) {
+            hosting.frame = NSRect(x: 0, y: 0, width: CGFloat(width), height: 4500)
+            hosting.layoutSubtreeIfNeeded()
+        }
+        func paragraph(in view: NSView) -> MessageTextView? {
+            if let text = view as? MessageTextView, text.string == prose { return text }
+            for child in view.subviews {
+                if let found = paragraph(in: child) { return found }
+            }
+            return nil
+        }
+        resize(480)
+        let text = try XCTUnwrap(paragraph(in: hosting))
+        let wideHeight = text.intrinsicContentSize.height
+        let selected = NSRange(location: 4, length: 6)
+        text.setSelectedRange(selected)
+        var times: [Double] = []
+        for width in stride(from: 476, through: 320, by: -4) {
+            let start = ProcessInfo.processInfo.systemUptime
+            resize(width)
+            times.append((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+        }
+        XCTAssertGreaterThan(text.intrinsicContentSize.height, wideHeight)
+        XCTAssertEqual(text.selectedRange(), selected)
+        XCTAssertTrue(text === paragraph(in: hosting))
+        print(String(format: "MARKOWSKI_RESIZE 40 width changes, median %.2f ms, p95 %.2f ms", times.sorted()[20], times.sorted()[37]))
     }
 
     /// The whole bug: collapsing a selection — which is what clicking into the

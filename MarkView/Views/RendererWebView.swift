@@ -236,7 +236,7 @@ struct RendererWebView: NSViewRepresentable {
 
         // Zoom is a cheap CSS change and must not force a re-render.
         if coordinator.lastRenderedZoom != zoomLevel {
-            webView.evaluateJavaScript("if (typeof setZoom === 'function') { setZoom(\(zoomLevel)); }", completionHandler: nil)
+            webView.evaluateJavaScript("if (typeof setZoom === 'function') { setZoom(\(zoomLevel), \(coordinator.lastRenderedZoom != nil)); }", completionHandler: nil)
             coordinator.lastRenderedZoom = zoomLevel
         }
     }

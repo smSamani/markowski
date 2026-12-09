@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct AITokenUsage: Codable, Equatable, Sendable {
@@ -81,11 +82,12 @@ final class AITokenUsageStore: ObservableObject {
     @Published private(set) var usageByModel: [String: AIModelUsageSnapshot] = [:]
     @Published private(set) var policies: [String: AIModelTokenPolicy] = [:]
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let usageKey = "aiTokenUsage_v2"
     private let policyKey = "aiModelTokenPolicies_v1"
 
-    private init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         if let data = defaults.data(forKey: usageKey),
            let decoded = try? JSONDecoder().decode([String: AIModelUsageSnapshot].self, from: data) {
             usageByModel = decoded

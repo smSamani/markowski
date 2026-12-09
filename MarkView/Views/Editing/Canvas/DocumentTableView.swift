@@ -1328,7 +1328,7 @@ final class TableCellTextView: NSTextView {
 
             var runFont: NSFont
             if run.style.contains(.code) {
-                runFont = .monospacedSystemFont(ofSize: (font?.pointSize ?? 13) * 0.95, weight: .regular)
+                runFont = MarkowskiTypography.font(size: (font?.pointSize ?? 13) * 0.95, weight: .regular)
             } else {
                 runFont = MarkowskiTypography.font(
                     size: (font?.pointSize ?? 13),

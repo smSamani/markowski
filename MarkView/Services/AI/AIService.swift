@@ -27,7 +27,9 @@ final class AIService: ObservableObject {
     @Published var currentState: AIRequestState = .idle
     @Published var activeProposal: AIEditProposal?
     @Published private var modelPreferenceRevision = 0
-    let tokenUsageStore = AITokenUsageStore.shared
+    let tokenUsageStore: AITokenUsageStore
+    private let providerOverrides: [AIProviderType: AIProvider]
+    private let credential: (AIProviderType) -> String
 
     /// Where the conversations live between launches. Injectable so a test can
     /// point it at a scratch folder instead of the user's real history.
@@ -35,6 +37,19 @@ final class AIService: ObservableObject {
     /// The chat currently on screen. A fresh one until something is said in it,
     /// at which point it earns a row in the history.
     @Published private(set) var currentSessionID = UUID()
+    // The service belongs to one DocumentView, across all chats in that window.
+    private let untitledDocumentID = UUID().uuidString
+
+    func documentID(for url: URL?) -> String {
+        guard let url else { return untitledDocumentID }
+        return DocumentSafetyService.computeHash(text: url.standardizedFileURL.path)
+    }
+
+    func owns(_ proposal: AIEditProposal, fileURL: URL?) -> Bool {
+        guard let origin = proposal.sourceDocumentID else { return false }
+        return origin == untitledDocumentID || origin == documentID(for: fileURL)
+    }
+
     private var currentSessionCreatedAt = Date()
     private var currentSessionTitle = ChatSession.untitled
 
@@ -42,9 +57,12 @@ final class AIService: ObservableObject {
 
     /// Puts the current chat away and starts an empty one.
     func startNewChat() {
-        activeTask?.cancel()
         persistConversation()
+        resetChat()
+    }
 
+    private func resetChat() {
+        invalidateRequest()
         currentSessionID = UUID()
         currentSessionCreatedAt = Date()
         currentSessionTitle = ChatSession.untitled
@@ -55,11 +73,9 @@ final class AIService: ObservableObject {
 
     /// Reopens a chat from the history.
     func openChat(_ id: UUID) {
-        guard id != currentSessionID else { return }
-        activeTask?.cancel()
+        guard id != currentSessionID, let session = sessions.load(id) else { return }
         persistConversation()
-
-        guard let session = sessions.load(id) else { return }
+        invalidateRequest()
         currentSessionID = session.id
         currentSessionCreatedAt = session.createdAt
         currentSessionTitle = session.title
@@ -79,10 +95,7 @@ final class AIService: ObservableObject {
     func deleteChat(_ id: UUID) -> Int {
         let freed = sessions.delete(id)
         if id == currentSessionID {
-            currentSessionID = UUID()
-            currentSessionCreatedAt = Date()
-            currentSessionTitle = ChatSession.untitled
-            conversation = []
+            resetChat()
         }
         return freed
     }
@@ -90,10 +103,7 @@ final class AIService: ObservableObject {
     @discardableResult
     func deleteAllChats() -> Int {
         let freed = sessions.deleteAll()
-        currentSessionID = UUID()
-        currentSessionCreatedAt = Date()
-        currentSessionTitle = ChatSession.untitled
-        conversation = []
+        resetChat()
         return freed
     }
 
@@ -158,7 +168,12 @@ final class AIService: ObservableObject {
     /// `nil` rather than `.shared` as the default: a default argument is
     /// evaluated outside the initialiser's isolation, and reaching for a
     /// main-actor singleton from there is an error under Swift 6.
-    init(sessions: ChatSessionStore? = nil) {
+    init(sessions: ChatSessionStore? = nil, tokenUsage: AITokenUsageStore? = nil,
+         providers: [AIProviderType: AIProvider] = [:],
+         credential: @escaping (AIProviderType) -> String = { KeychainService.shared.getKey(forAccount: $0.keychainAccount) ?? "" }) {
+        self.tokenUsageStore = tokenUsage ?? .shared
+        self.providerOverrides = providers
+        self.credential = credential
         self.sessions = sessions ?? .shared
 
         if let savedProvider = UserDefaults.standard.string(forKey: "selectedAIProvider"),
@@ -194,6 +209,7 @@ final class AIService: ObservableObject {
     }
 
     private func provider(for type: AIProviderType) -> AIProvider {
+        if let override = providerOverrides[type] { return override }
         switch type {
         case .gemini: return geminiProvider
         case .openAI: return openAIProvider
@@ -205,7 +221,7 @@ final class AIService: ObservableObject {
     }
 
     private func apiKey(for type: AIProviderType) -> String {
-        KeychainService.shared.getKey(forAccount: type.keychainAccount) ?? ""
+        credential(type)
     }
 
     var configuredProviderTypes: [AIProviderType] {
@@ -305,27 +321,48 @@ final class AIService: ObservableObject {
             ?? allModels.first
     }
 
+    @discardableResult
     func sendMessage(
         prompt: String,
         documentText: String,
         selectedText: String?,
         documentType: String,
         fileURL: URL?,
-        images: [AIImageAttachment] = []
-    ) {
-        activeTask?.cancel()
-
+        images: [AIImageAttachment] = [],
+        selectionOnly: Bool = false
+    ) -> Task<Void, Never>? {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         // An image on its own is a complete request — "what is this?" is
         // implied — so only reject a prompt that is empty in every way.
-        guard !trimmedPrompt.isEmpty || !images.isEmpty else { return }
+        guard !trimmedPrompt.isEmpty || !images.isEmpty else { return nil }
 
+        invalidateRequest()
+        let generation = requestGeneration
+        let transmittedText: String
+        let selectedRange: Range<Int>?
+        if selectionOnly {
+            guard images.isEmpty, let selectedText, !selectedText.isEmpty else {
+                currentState = .failed("Select a document passage and remove attachments to send only the selection.")
+                return nil
+            }
+            let bytes = Data(documentText.utf8)
+            let needle = Data(selectedText.utf8)
+            guard let range = bytes.range(of: needle), range == bytes.range(of: needle, options: .backwards) else {
+                currentState = .failed(AIOperationError.selectionNotUnique.localizedDescription)
+                return nil
+            }
+            selectedRange = range
+            transmittedText = selectedText
+        } else {
+            selectedRange = nil
+            transmittedText = documentText
+        }
         conversation.append(AIMessage(sender: .user, content: trimmedPrompt, attachments: images))
 
         // Literal location questions are deterministic local work. Resolve
         // them from the in-memory document index before sending a whole file
         // to a provider. An attached image always needs the model.
-        if images.isEmpty, let reference = localReference(for: trimmedPrompt, in: documentText) {
+        if !selectionOnly, images.isEmpty, let reference = localReference(for: trimmedPrompt, in: documentText) {
             let answer = "It appears under **\(reference.title)**."
             conversation.append(AIMessage(
                 sender: .assistant,
@@ -337,12 +374,12 @@ final class AIService: ObservableObject {
                 ]
             ))
             currentState = .idle
-            return
+            return nil
         }
 
         guard let model = selectedModel else {
             currentState = .failed("No AI model is connected yet. Open AI Settings to continue.")
-            return
+            return nil
         }
 
         // Route by the selected model's own provider. Using the last-toggled
@@ -352,17 +389,17 @@ final class AIService: ObservableObject {
         let key = apiKey(for: providerType)
         if providerType != .mock && key.isEmpty {
             currentState = .failed("\(providerType.shortDisplayName) needs an API key before it can answer. Add one in AI Settings.")
-            return
+            return nil
         }
         if activeProviderType != providerType {
             activeProviderType = providerType
         }
         let requestProvider = provider(for: providerType)
 
-        let history = Array(conversation.dropLast())
+        let history = selectionOnly ? [] : Array(conversation.dropLast())
         let estimatedInput = AITokenEstimator.inputTokens(
             prompt: trimmedPrompt,
-            documentText: documentText,
+            documentText: transmittedText,
             selectedText: selectedText,
             history: history,
             images: images
@@ -373,15 +410,10 @@ final class AIService: ObservableObject {
                 modelName: model.displayName,
                 limit: tokenUsageStore.policy(for: model).tokenLimit ?? remainingTokens
             ).localizedDescription)
-            return
+            return nil
         }
         let maxOutputTokens = remainingTokens.map { max(1, $0 - estimatedInput) }
-        let originalHash = DocumentSafetyService.computeHash(text: documentText)
-
-        // The assistant addresses blocks by handle, so it needs to see them.
-        let baseDocument = MarkdownDocumentParser.parse(documentText)
-        let handles = AIBlockHandles(document: baseDocument)
-        let blockListing = AIDocumentOperations.promptListing(for: baseDocument, handles: handles)
+        let sourceDocumentID = documentID(for: fileURL)
         // Images with no question still need *a* question: an empty text part
         // is rejected by OpenAI, and asking nothing gets an unhelpful answer.
         let outgoingPrompt = trimmedPrompt.isEmpty
@@ -389,85 +421,210 @@ final class AIService: ObservableObject {
             : trimmedPrompt
         currentState = .preparing
 
-        requestGeneration += 1
-        let generation = requestGeneration
-
         activeTask = Task { [weak self] in
-            guard let self else { return }
+            let (snapshot, handles, listing, hash) = await Task.detached(priority: .userInitiated) {
+                let snapshot = AIMarkdownSnapshot(transmittedText)
+                let handles = AIBlockHandles(document: snapshot.document)
+                let listing = AIDocumentOperations.promptListing(for: snapshot.document, handles: handles)
+                return (snapshot, handles, listing, DocumentSafetyService.computeHash(text: documentText))
+            }.value
+            guard let self, !Task.isCancelled, self.requestGeneration == generation else { return }
+            let request = PendingRequest(
+                provider: requestProvider,
+                model: model,
+                apiKey: key,
+                prompt: outgoingPrompt,
+                documentText: transmittedText,
+                selectedText: selectedText,
+                documentType: documentType,
+                history: history,
+                images: images,
+                blockListing: listing,
+                maxOutputTokens: maxOutputTokens,
+                estimatedInput: estimatedInput,
+                originalHash: hash,
+                sourceDocumentID: sourceDocumentID,
+                snapshot: snapshot,
+                originalDocument: documentText,
+                selectedRange: selectedRange,
+                handles: handles,
+                repairAttempt: 0
+            )
+            await self.run(request, generation: generation)
+        }
+        return activeTask
+    }
 
-            var accumulatedResponse = ""
-            var reportedUsage: AITokenUsage?
+    /// Everything needed to send — or re-send — one request.
+    private struct PendingRequest {
+        let provider: AIProvider
+        let model: AIModel
+        let apiKey: String
+        let prompt: String
+        let documentText: String
+        let selectedText: String?
+        let documentType: String
+        let history: [AIMessage]
+        let images: [AIImageAttachment]
+        let blockListing: String
+        let maxOutputTokens: Int?
+        let estimatedInput: Int
+        let originalHash: String
+        let sourceDocumentID: String
+        let snapshot: AIMarkdownSnapshot
+        let originalDocument: String
+        let selectedRange: Range<Int>?
+        let handles: AIBlockHandles
+        /// How many times this request has been sent back to the model to fix
+        /// operations that failed validation.
+        let repairAttempt: Int
+    }
 
-            do {
+    /// Operations that fail validation (an invented handle, a missing field, a
+    /// header-row delete) are sent back once with the exact error, which a
+    /// model nearly always fixes — instead of ending the turn on an error the
+    /// user can do nothing about.
+    private static let maximumRepairAttempts = 1
+
+    private func run(_ request: PendingRequest, generation: Int) async {
+        guard requestGeneration == generation, !Task.isCancelled else { return }
+
+        var accumulatedResponse = ""
+        var reportedUsage: AITokenUsage?
+
+        // Every exit records what the request cost — a stopped, failed or
+        // superseded request still spent the tokens it generated, and
+        // leaving those off the ledger let a capped model run past its cap.
+        var usageRecorded = false
+        @MainActor func recordUsage() {
+            guard !usageRecorded else { return }
+            usageRecorded = true
+            guard reportedUsage != nil || !accumulatedResponse.isEmpty else { return }
+            self.tokenUsageStore.record(reportedUsage ?? AITokenUsage(
+                inputTokens: request.estimatedInput,
+                outputTokens: max(1, accumulatedResponse.count / 4),
+                isEstimated: true
+            ), for: request.model)
+        }
+        defer { recordUsage() }
+
+        do {
+            guard self.requestGeneration == generation else { return }
+            self.currentState = .thinking
+            let stream = request.provider.streamResponse(
+                prompt: request.prompt,
+                documentText: request.documentText,
+                selectedText: request.selectedText,
+                documentType: request.documentType,
+                history: request.history,
+                images: request.images,
+                blockListing: request.blockListing,
+                model: request.model,
+                apiKey: request.apiKey,
+                maxOutputTokens: request.maxOutputTokens,
+                reasoningEffort: self.tokenUsageStore.policy(for: request.model).reasoningEffort
+            )
+
+            var lastPublishedAt = Date.distantPast
+
+            for try await event in stream {
                 guard self.requestGeneration == generation else { return }
-                self.currentState = .thinking
-                let stream = requestProvider.streamResponse(
-                    prompt: outgoingPrompt,
-                    documentText: documentText,
-                    selectedText: selectedText,
-                    documentType: documentType,
-                    history: history,
-                    images: images,
-                    blockListing: blockListing,
-                    model: model,
-                    apiKey: key,
-                    maxOutputTokens: maxOutputTokens,
-                    reasoningEffort: self.tokenUsageStore.policy(for: model).reasoningEffort
-                )
-
-                var lastPublishedAt = Date.distantPast
-
-                for try await event in stream {
-                    guard self.requestGeneration == generation else { return }
-                    if Task.isCancelled {
-                        self.commitPartialResponse(accumulatedResponse, state: .cancelled)
-                        return
-                    }
-
-                    switch event {
-                    case .text(let chunk):
-                        accumulatedResponse += chunk
-                    case .usage(let usage):
-                        reportedUsage = usage
-                        continue
-                    }
-                    let shouldPublish = Date().timeIntervalSince(lastPublishedAt) > 0.045
-                        || accumulatedResponse.count < 80
-                    if shouldPublish {
-                        self.currentState = .streaming(text: accumulatedResponse)
-                        lastPublishedAt = Date()
-                    }
-                }
-
-                guard self.requestGeneration == generation else { return }
-                guard !Task.isCancelled else {
+                if Task.isCancelled {
                     self.commitPartialResponse(accumulatedResponse, state: .cancelled)
                     return
                 }
 
-                let finalUsage = reportedUsage ?? AITokenUsage(
-                    inputTokens: estimatedInput,
-                    outputTokens: max(1, accumulatedResponse.count / 4),
-                    isEstimated: true
-                )
-                self.tokenUsageStore.record(finalUsage, for: model)
-
-                self.currentState = .validating
-                self.parseAndCommitResponse(
-                    rawResponse: accumulatedResponse,
-                    originalDocument: documentText,
-                    originalHash: originalHash,
-                    baseDocument: baseDocument,
-                    handles: handles
-                )
-            } catch is CancellationError {
-                guard self.requestGeneration == generation else { return }
-                self.commitPartialResponse(accumulatedResponse, state: .cancelled)
-            } catch {
-                guard self.requestGeneration == generation else { return }
-                self.commitPartialResponse(accumulatedResponse, state: .failed(self.userFacingError(for: error)))
+                switch event {
+                case .text(let chunk):
+                    accumulatedResponse += chunk
+                case .usage(let usage):
+                    reportedUsage = usage
+                    continue
+                }
+                let shouldPublish = Date().timeIntervalSince(lastPublishedAt) > 0.045
+                    || accumulatedResponse.utf8.count < 80
+                if shouldPublish {
+                    self.currentState = .streaming(text: accumulatedResponse)
+                    lastPublishedAt = Date()
+                }
             }
+
+            guard self.requestGeneration == generation else { return }
+            guard !Task.isCancelled else {
+                self.commitPartialResponse(accumulatedResponse, state: .cancelled)
+                return
+            }
+
+            recordUsage()
+
+            self.currentState = .validating
+            if let failure = self.parseAndCommitResponse(
+                rawResponse: accumulatedResponse,
+                originalDocument: request.originalDocument,
+                originalHash: request.originalHash,
+                selectedText: request.selectedText,
+                sourceDocumentID: request.sourceDocumentID,
+                snapshot: request.snapshot,
+                selectedRange: request.selectedRange,
+                handles: request.handles,
+                canRepair: request.repairAttempt < Self.maximumRepairAttempts
+            ) {
+                if let retry = self.repair(request, response: accumulatedResponse, error: failure) {
+                    await self.run(retry, generation: generation)
+                }
+            }
+        } catch is CancellationError {
+            guard self.requestGeneration == generation else { return }
+            self.commitPartialResponse(accumulatedResponse, state: .cancelled)
+        } catch {
+            guard self.requestGeneration == generation else { return }
+            self.commitPartialResponse(accumulatedResponse, state: .failed(self.userFacingError(for: error)))
         }
+    }
+
+    /// The same request again, with the model's failed answer and the reason
+    /// it was refused added to the conversation it sees.
+    private func repair(_ request: PendingRequest, response: String, error: String) -> PendingRequest? {
+        let retryPrompt = "Your previous document_operations failed validation: " + error
+            + "\nReturn corrected JSON for the original request, using only the listed handles."
+        let retryHistory = request.history + [
+            AIMessage(sender: .user, content: request.prompt, attachments: request.images),
+            AIMessage(sender: .assistant, content: response)
+        ]
+        let estimate = AITokenEstimator.inputTokens(prompt: retryPrompt, documentText: request.blockListing,
+            selectedText: request.selectedText, history: retryHistory, images: retryHistory.suffix(6).flatMap(\.attachments))
+        let remaining = tokenUsageStore.remainingTokens(for: request.model)
+        if let remaining, remaining <= estimate {
+            currentState = .failed("The proposed change needs a correction, but this model has reached its token limit.")
+            return nil
+        }
+        return PendingRequest(
+            provider: request.provider,
+            model: request.model,
+            apiKey: request.apiKey,
+            prompt: retryPrompt,
+            documentText: request.documentText,
+            selectedText: request.selectedText,
+            documentType: request.documentType,
+            history: retryHistory,
+            images: [],
+            blockListing: request.blockListing,
+            maxOutputTokens: remaining.map { $0 - estimate },
+            estimatedInput: estimate,
+            originalHash: request.originalHash,
+            sourceDocumentID: request.sourceDocumentID,
+            snapshot: request.snapshot,
+            originalDocument: request.originalDocument,
+            selectedRange: request.selectedRange,
+            handles: request.handles,
+            repairAttempt: request.repairAttempt + 1
+        )
+    }
+
+    private func invalidateRequest() {
+        requestGeneration += 1
+        activeTask?.cancel()
+        activeTask = nil
     }
 
     func cancelRequest() {
@@ -478,39 +635,53 @@ final class AIService: ObservableObject {
         currentState = .cancelled
     }
 
-    func discardProposal() {
-        guard let proposal = activeProposal else {
-            currentState = .idle
-            return
-        }
-
+    func discardProposal(_ proposal: AIEditProposal) {
         updateProposalStatus(proposal, to: .discarded)
-        activeProposal = nil
-        currentState = .idle
+        finishReview(of: proposal)
     }
 
-    func markProposalApplied(_ proposal: AIEditProposal) {
-        updateProposalStatus(proposal, to: .applied)
-        activeProposal = nil
-        currentState = .idle
+    func markProposalApplied(_ proposal: AIEditProposal, before: String, after: String) {
+        var applied = proposal
+        if proposal.originalDocument?.utf8.elementsEqual(before.utf8) != true {
+            applied.appliedChange = .init(before: before, after: after)
+        }
+        updateProposalStatus(applied, to: .applied)
+        finishReview(of: proposal)
+    }
+
+    private func finishReview(of proposal: AIEditProposal) {
+        if activeProposal?.id == proposal.id { activeProposal = nil }
+        if case .proposedEdit(let displayed) = currentState, displayed.id == proposal.id {
+            currentState = .idle
+        }
     }
 
     func markProposalReverted(_ proposal: AIEditProposal) {
         updateProposalStatus(proposal, to: .reverted)
-        currentState = .idle
+    }
+
+    func includeBlock(at index: Int, included: Bool, in proposal: AIEditProposal) {
+        var edited = proposal
+        edited.includeBlock(at: index, included: included)
+        updateProposalStatus(edited, to: edited.status)
+        if activeProposal?.id == edited.id { activeProposal = edited }
+        if case .proposedEdit(let current) = currentState, current.id == edited.id {
+            currentState = .proposedEdit(edited)
+        }
     }
 
     private func updateProposalStatus(_ proposal: AIEditProposal, to status: AIEditProposal.EditStatus) {
+        var replacement = proposal
+        replacement.status = status
         conversation = conversation.map { message in
             var updated = message
             if updated.editProposal?.id == proposal.id {
-                updated.editProposal?.status = status
+                updated.editProposal = replacement
             }
             updated.blocks = updated.blocks.map { block in
-                guard case .editProposal(var blockProposal) = block,
+                guard case .editProposal(let blockProposal) = block,
                       blockProposal.id == proposal.id else { return block }
-                blockProposal.status = status
-                return .editProposal(blockProposal)
+                return .editProposal(replacement)
             }
             return updated
         }
@@ -532,10 +703,14 @@ final class AIService: ObservableObject {
         rawResponse: String,
         originalDocument: String,
         originalHash: String,
-        baseDocument: RichDocument = RichDocument(),
-        handles: AIBlockHandles? = nil
-    ) {
-        let cleanResponse = Self.stripCodeFence(from: rawResponse)
+        selectedText: String?,
+        sourceDocumentID: String,
+        snapshot: AIMarkdownSnapshot,
+        selectedRange: Range<Int>?,
+        handles: AIBlockHandles? = nil,
+        canRepair: Bool = false
+    ) -> String? {
+        let cleanResponse = AIResponseParsing.envelope(from: rawResponse)
 
         guard let data = cleanResponse.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -548,41 +723,55 @@ final class AIService: ObservableObject {
                     cleanResponse,
                     state: .failed("The model’s response was cut off before it finished. Try again, ask for a smaller change, or choose another model.")
                 )
-                return
+                return nil
             }
             conversation.append(AIMessage(
                 sender: .assistant,
                 content: Self.decodeUnicodeEscapes(in: rawResponse.trimmingCharacters(in: .whitespacesAndNewlines))
             ))
             currentState = .idle
-            return
+            return nil
+        }
+
+        func completeDocument(from proposed: String) throws -> String {
+            if let selectedRange {
+                var bytes = Data(originalDocument.utf8)
+                bytes.replaceSubrange(selectedRange, with: proposed.utf8)
+                return String(decoding: bytes, as: UTF8.self)
+            }
+            return try AIDocumentOperations.respectingSelection(selectedText, original: originalDocument,
+                                                                 proposed: proposed)
         }
 
         switch type {
         case "document_operations":
             guard let handles else {
                 currentState = .failed("The assistant proposed changes for a document that is no longer open.")
-                return
+                return nil
             }
-            let summary = (json["summary"] as? String) ?? "Proposed changes"
+            let summary = Self.decodeUnicodeEscapes(in: (json["summary"] as? String) ?? "Proposed changes")
             let raw = (json["operations"] as? [[String: Any]]) ?? []
 
             do {
                 let operations = try AIDocumentOperations.decode(raw, handles: handles)
-                let updated = try baseDocument.applying(operations)
-                let updatedMarkdown = MarkdownDocumentSerializer.serialize(updated)
+                let baseDocument = snapshot.document
+                let updated = try baseDocument.applying(operations, normalizing: false)
+                let rendered = snapshot.render(updated)
+                let updatedMarkdown = try completeDocument(from: rendered.text)
 
                 let changes = operations.map {
                     AIDocumentOperations.describe($0, in: baseDocument, handles: handles)
                 }
 
-                let proposal = AIEditProposal(
+                var proposal = AIEditProposal(
                     summary: summary,
                     updatedDocument: updatedMarkdown,
                     originalDocument: originalDocument,
                     originalHash: originalHash,
+                    sourceDocumentID: sourceDocumentID,
                     changes: changes
                 )
+                if selectedText == nil { proposal.blockChanges = rendered.edits }
                 activeProposal = proposal
                 conversation.append(AIMessage(
                     sender: .assistant,
@@ -596,17 +785,25 @@ final class AIService: ObservableObject {
                 // half-applied — the document is never left partly edited.
                 let detail = (error as? LocalizedError)?.errorDescription
                     ?? "The assistant's proposed change couldn't be applied."
+                if canRepair, (error as? AIOperationError) != .selectionNotUnique { return detail }
                 conversation.append(AIMessage(sender: .assistant, content: summary))
                 currentState = .failed(detail)
             }
 
         case "document_edit":
             guard let rawSummary = json["summary"] as? String,
-                  let updatedDocument = json["updated_document"] as? String,
-                  !updatedDocument.isEmpty else {
+                  let rewritten = json["updated_document"] as? String,
+                  !rewritten.isEmpty else {
                 conversation.append(AIMessage(sender: .assistant, content: "I couldn’t validate the proposed document change."))
                 currentState = .failed("The edit returned by the model was incomplete.")
-                return
+                return nil
+            }
+            let updatedDocument: String
+            do {
+                updatedDocument = try completeDocument(from: rewritten)
+            } catch {
+                currentState = .failed(error.localizedDescription)
+                return nil
             }
             let summary = Self.decodeUnicodeEscapes(in: rawSummary)
 
@@ -614,7 +811,8 @@ final class AIService: ObservableObject {
                 summary: summary,
                 updatedDocument: updatedDocument,
                 originalDocument: originalDocument,
-                originalHash: originalHash
+                originalHash: originalHash,
+                sourceDocumentID: sourceDocumentID
             )
             activeProposal = proposal
             conversation.append(AIMessage(
@@ -629,7 +827,7 @@ final class AIService: ObservableObject {
             let content = Self.decodeUnicodeEscapes(
                 in: (json["content"] as? String) ?? "Here’s the relevant place in the document."
             )
-            if let reference = makeReference(from: json) {
+            if selectedRange == nil, let reference = makeReference(from: json) {
                 conversation.append(AIMessage(
                     sender: .assistant,
                     content: content,
@@ -644,7 +842,7 @@ final class AIService: ObservableObject {
         case "chat_response", "answer":
             let content = Self.decodeUnicodeEscapes(in: (json["content"] as? String) ?? rawResponse)
             var blocks: [AIContentBlock] = [.markdown(content)]
-            if let reference = makeReference(from: json) {
+            if selectedRange == nil, let reference = makeReference(from: json) {
                 blocks.append(.documentReference(reference))
             }
             conversation.append(AIMessage(sender: .assistant, content: content, blocks: blocks))
@@ -659,6 +857,7 @@ final class AIService: ObservableObject {
             conversation.append(AIMessage(sender: .assistant, content: content))
             currentState = .idle
         }
+        return nil
     }
 
     private func makeReference(from json: [String: Any]) -> DocumentReference? {
@@ -792,93 +991,15 @@ final class AIService: ObservableObject {
         return "The AI provider couldn’t complete that request. Try again or choose another model."
     }
 
-    static func stripCodeFence(from rawResponse: String) -> String {
-        var value = rawResponse.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("```json") { value = String(value.dropFirst(7)) }
-        else if value.hasPrefix("```") { value = String(value.dropFirst(3)) }
-        if value.hasSuffix("```") { value = String(value.dropLast(3)) }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated static func stripCodeFence(from rawResponse: String) -> String {
+        AIResponseParsing.stripCodeFence(from: rawResponse)
     }
 
-    /// Providers stream a JSON envelope. Reveal only the already-available
-    /// prose while it is incomplete; the inspector never exposes the envelope
-    /// itself as debug text.
-    static func extractPartialContent(from rawResponse: String) -> String {
-        // A `document_edit` has no "content" — its prose lives in "summary",
-        // and without this the sidebar showed nothing at all for every rewrite.
-        for key in ["\"content\"", "\"summary\""] {
-            if let value = stringValue(forKey: key, in: rawResponse) {
-                return value
-            }
-        }
-        return ""
+    nonisolated static func extractPartialContent(from rawResponse: String) -> String {
+        AIResponseParsing.extractPartialContent(from: rawResponse)
     }
 
-    private static func stringValue(forKey key: String, in rawResponse: String) -> String? {
-        guard let marker = rawResponse.range(of: key) else { return nil }
-        let suffix = rawResponse[marker.upperBound...]
-        guard let colon = suffix.firstIndex(of: ":") else { return nil }
-        var cursor = suffix.index(after: colon)
-
-        while cursor < suffix.endIndex, suffix[cursor].isWhitespace { cursor = suffix.index(after: cursor) }
-        guard cursor < suffix.endIndex, suffix[cursor] == "\"" else { return nil }
-        cursor = suffix.index(after: cursor)
-
-        var result = ""
-        var escaped = false
-        while cursor < suffix.endIndex {
-            let character = suffix[cursor]
-            cursor = suffix.index(after: cursor)
-
-            if escaped {
-                switch character {
-                case "n": result.append("\n")
-                case "r": result.append("\r")
-                case "t": result.append("\t")
-                case "\\", "\"", "/": result.append(character)
-                case "u":
-                    var hex = ""
-                    for _ in 0..<4 where cursor < suffix.endIndex {
-                        hex.append(suffix[cursor])
-                        cursor = suffix.index(after: cursor)
-                    }
-                    if let value = UInt32(hex, radix: 16), let scalar = UnicodeScalar(value) {
-                        result.unicodeScalars.append(scalar)
-                    } else {
-                        result.append("u")
-                        result.append(contentsOf: hex)
-                    }
-                default: result.append(character)
-                }
-                escaped = false
-            } else if character == "\\" {
-                escaped = true
-            } else if character == "\"" {
-                break
-            } else {
-                result.append(character)
-            }
-        }
-        return result
-    }
-
-    static func decodeUnicodeEscapes(in text: String) -> String {
-        guard text.range(of: #"\\?u[0-9a-fA-F]{4}"#, options: .regularExpression) != nil else {
-            return text
-        }
-
-        let pattern = #"\\?u([0-9a-fA-F]{4})"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let mutable = NSMutableString(string: text)
-        let matches = regex.matches(
-            in: text,
-            range: NSRange(location: 0, length: (text as NSString).length)
-        )
-        for match in matches.reversed() {
-            let hex = (text as NSString).substring(with: match.range(at: 1))
-            guard let value = UInt32(hex, radix: 16), let scalar = UnicodeScalar(value) else { continue }
-            mutable.replaceCharacters(in: match.range, with: String(Character(scalar)))
-        }
-        return mutable as String
+    nonisolated static func decodeUnicodeEscapes(in text: String) -> String {
+        AIResponseParsing.decodeUnicodeEscapes(in: text)
     }
 }

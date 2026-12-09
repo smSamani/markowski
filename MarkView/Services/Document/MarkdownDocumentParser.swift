@@ -8,7 +8,7 @@ import Foundation
 /// a file never destroys what it didn't understand.
 enum MarkdownDocumentParser {
 
-    static func parse(_ markdown: String) -> RichDocument {
+    static func parse(_ markdown: String, onBlock: ((UUID, Range<Int>) -> Void)? = nil) -> RichDocument {
         var lines = markdown.components(separatedBy: "\n")
         // A trailing newline produces a final empty line that is layout, not
         // content.
@@ -24,6 +24,9 @@ enum MarkdownDocumentParser {
                 index += 1
                 continue
             }
+
+            let start = index
+            defer { if let id = blocks.last?.id { onBlock?(id, start..<index) } }
 
             if let block = parseThematicBreak(line) {
                 blocks.append(block)

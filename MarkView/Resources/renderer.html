@@ -33,18 +33,17 @@
       border-radius: 2px;
     }
 
-    /* Editable blocks. The hover outline is pushed away from the text with
-       padding that is cancelled by an equal negative margin, so gaining an
-       outline never shifts the layout. */
+    /* Text flows down the page. Editing controls occupy its outer margin. */
     .mv-block {
+      display: flow-root;
       position: relative;
-      padding: 8px 12px;
-      margin: 0 -12px;
-      border-radius: 8px;
-      transition: box-shadow 0.14s ease-out, background-color 0.14s ease-out;
+      border-radius: 4px;
     }
-    .mv-block:hover {
-      box-shadow: 0 0 0 1px rgba(120, 140, 180, 0.20);
+    .mv-block > :first-child { margin-block-start: 0; }
+    .mv-block > :last-child,
+    .mv-block > :has(+ .mv-block-actions) { margin-block-end: 0; }
+    .mv-block ~ .mv-block:has(> :is(h1, h2, h3, h4, h5, h6):first-child) {
+      padding-block-start: 0.65rem;
     }
     .mv-block.editing {
       box-shadow: 0 0 0 2px rgba(75, 130, 220, 0.55);
@@ -59,7 +58,7 @@
       border: none;
       background: transparent;
       color: inherit;
-      font: 13px/1.55 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+      font: 13px/1.55 var(--font-body);
       resize: none;
       overflow: hidden;
       outline: none;
@@ -67,7 +66,6 @@
       word-break: break-word;
     }
     @media (prefers-color-scheme: dark) {
-      .mv-block:hover { box-shadow: 0 0 0 1px rgba(150, 170, 210, 0.20); }
       .mv-block.editing { background: rgba(130, 160, 210, 0.10); }
     }
 
@@ -75,12 +73,14 @@
        the block is hovered so the page reads as a document. */
     .mv-block-actions {
       position: absolute;
-      top: 4px;
-      right: 6px;
+      top: 0;
+      left: 100%;
+      width: 34px;
+      flex-direction: column;
       display: flex;
       align-items: center;
-      gap: 2px;
-      padding: 3px;
+      gap: 0;
+      padding: 1px;
       border-radius: 9px;
       background: rgba(250, 250, 252, 0.94);
       border: 0.5px solid rgba(0, 0, 0, 0.12);
@@ -94,7 +94,9 @@
       user-select: none;
       z-index: 5;
     }
+    .mv-block:hover, .mv-block:focus-within { z-index: 2; }
     .mv-block:hover > .mv-block-actions,
+    .mv-block-actions:focus-within,
     .mv-block-actions.menu-open {
       opacity: 1;
       transform: translateY(0);
@@ -107,7 +109,7 @@
       justify-content: center;
       gap: 3px;
       height: 24px;
-      padding: 0 7px;
+      padding: 0 3px;
       border: none;
       border-radius: 6px;
       background: transparent;
@@ -121,6 +123,7 @@
     .mv-block-actions svg { width: 13px; height: 13px; display: block; }
     .mv-block-actions .caret { width: 7px; height: 7px; opacity: 0.55; }
     .mv-block-actions .divider {
+      display: none;
       width: 1px;
       height: 15px;
       margin: 0 2px;
@@ -156,7 +159,7 @@
       border-radius: 7px;
       background: transparent;
       color: #1d1d1f;
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       text-align: left;
       cursor: default;
     }
@@ -171,15 +174,16 @@
     .mv-gap {
       position: relative;
       height: 12px;
-      margin: -4px 0;
+      z-index: 1;
       display: flex;
       align-items: center;
       justify-content: center;
       opacity: 0;
-      transition: opacity 0.14s ease-out, height 0.14s ease-out;
+      transition: opacity 0.14s ease-out;
       user-select: none;
     }
-    .mv-gap:hover, .mv-gap.menu-open { opacity: 1; height: 30px; }
+    .mv-gap:hover, .mv-gap:focus-within, .mv-gap.menu-open { opacity: 1; }
+    .mv-gap:first-child { height: 6px; }
     .mv-gap-line {
       position: absolute;
       left: 0;
@@ -189,6 +193,7 @@
       background: rgba(90, 130, 200, 0.30);
     }
     .mv-gap-add {
+      pointer-events: none;
       position: relative;
       display: inline-flex;
       align-items: center;
@@ -206,6 +211,7 @@
       white-space: nowrap;
       transition: transform 0.13s ease-out, background-color 0.13s ease-out, box-shadow 0.13s ease-out;
     }
+    .mv-gap:hover .mv-gap-add, .mv-gap:focus-within .mv-gap-add { pointer-events: auto; }
     .mv-gap-add:hover {
       transform: scale(1.05);
       background: #ffffff;
@@ -242,7 +248,7 @@
       border-radius: 7px;
       background: transparent;
       color: #1d1d1f;
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       text-align: left;
       cursor: default;
     }
@@ -286,7 +292,8 @@
         border-color: rgba(255, 255, 255, 0.18);
         color: #dfe6f2;
       }
-      .mv-gap-add:hover { background: rgba(74, 74, 80, 1); }
+      .mv-gap:hover .mv-gap-add, .mv-gap:focus-within .mv-gap-add { pointer-events: auto; }
+    .mv-gap-add:hover { background: rgba(74, 74, 80, 1); }
 
       .mv-insert-menu {
         background: rgba(44, 44, 46, 0.94);
@@ -313,7 +320,7 @@
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.10);
       -webkit-backdrop-filter: saturate(180%) blur(20px);
       backdrop-filter: saturate(180%) blur(20px);
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       opacity: 0;
       transform: translateY(3px);
       pointer-events: none;
@@ -378,6 +385,16 @@
       // ==text== renders as highlighted text, matching the editor canvas.
       marked.use({
         extensions: [{
+          // The Format inspector and Persian starter use these Markdown
+          // containers. Keep the delimiters out of the visible block list.
+          name: 'mvDirectionOpen',
+          level: 'block',
+          tokenizer(src) {
+            const match = /^<div dir="(rtl|ltr)" markdown="1">[ \t]*(?:\n|$)/i.exec(src);
+            if (match) return { type: 'mvDirectionOpen', raw: match[0], dir: match[1].toLowerCase() };
+          },
+          renderer(token) { return '<div dir="' + token.dir + '">'; }
+        }, {
           name: 'mvHighlight',
           level: 'inline',
           start(src) { return src.indexOf('=='); },
@@ -432,7 +449,7 @@
           startOnLoad: false,
           theme: isDarkMode ? 'dark' : 'default',
           securityLevel: 'loose',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+          fontFamily: 'Vazir, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
           logLevel: 'error',
           // Labels as real SVG <text>, not <foreignObject>.
           //
@@ -452,8 +469,10 @@
     // The exact source the DOM currently reflects. Block editing splices into
     // this, so it must always match what Swift last sent.
     let currentSource = '';
+    let renderGeneration = 0;
 
     async function renderDocument(rawContent, fileExtension, isDarkMode) {
+      const generation = ++renderGeneration;
       currentSource = rawContent || '';
       const contentDiv = document.getElementById('content');
       contentDiv.innerHTML = '';
@@ -463,11 +482,12 @@
       const ext = (fileExtension || '').toLowerCase().replace('.', '');
       
       if (ext === 'mmd') {
-        await renderPureMermaid(rawContent, contentDiv);
+        await renderPureMermaid(rawContent, contentDiv, generation);
       } else {
-        await renderMarkdown(rawContent, contentDiv);
+        await renderMarkdown(rawContent, contentDiv, generation);
       }
 
+      if (generation !== renderGeneration) return;
       assignBlockIds(contentDiv);
 
       if (ext !== 'mmd') {
@@ -481,10 +501,22 @@
     function openPendingBlockEditor(container) {
       if (pendingEditStart === null) return;
       const target = pendingEditStart;
+      const blank = pendingEmptyParagraph;
       pendingEditStart = null;
+      pendingEmptyParagraph = false;
 
       const match = container.querySelector('.mv-block[data-mv-start="' + target + '"]');
-      if (match) {
+      if (blank) {
+        const placeholder = document.createElement('div');
+        placeholder.className = 'mv-block';
+        placeholder.dataset.mvStart = String(target);
+        placeholder.dataset.mvLength = '0';
+        placeholder.dataset.placeholder = 'true';
+        const following = Array.from(container.children).find(child =>
+          child.dataset.mvStart !== undefined && Number(child.dataset.mvStart) >= target);
+        container.insertBefore(placeholder, following || null);
+        beginBlockEdit(placeholder);
+      } else if (match) {
         beginBlockEdit(match);
       }
     }
@@ -516,6 +548,7 @@
     /// Set just before an insertion is posted, so the new block can be opened
     /// for editing the moment it comes back rendered.
     let pendingEditStart = null;
+    let pendingEmptyParagraph = false;
 
     const MV_ICONS = {
       copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.5a1.8 1.8 0 0 0-1.8-1.8H3.9A2.4 2.4 0 0 0 1.5 4.1v4.8a1.8 1.8 0 0 0 1.8 1.8"/></svg>',
@@ -766,17 +799,19 @@
       const before = currentSource.slice(0, offset);
       const after = currentSource.slice(offset);
 
+      const newline = (currentSource.match(/\r\n|\r|\n/) || ['\n'])[0];
       let prefix = '';
-      if (before.length > 0 && !before.endsWith('\n\n')) {
-        prefix = before.endsWith('\n') ? '\n' : '\n\n';
+      if (before.length > 0 && !before.endsWith(newline + newline)) {
+        prefix = before.endsWith(newline) ? newline : newline + newline;
       }
-      const suffix = after.startsWith('\n') || after.length === 0 ? '\n' : '\n\n';
+      const suffix = after.startsWith(newline) || after.length === 0 ? newline : newline + newline;
 
       pendingEditStart = offset + prefix.length;
+      pendingEmptyParagraph = template.id === 'paragraph';
       postToHost({
         action: 'insertBlock',
         at: offset,
-        text: prefix + template.text + suffix
+        text: prefix + template.text.replace(/\n/g, newline) + suffix
       });
     }
 
@@ -995,7 +1030,7 @@
       });
     }
 
-    async function renderPureMermaid(code, container) {
+    async function renderPureMermaid(code, container, generation) {
       const wrapper = document.createElement('div');
       wrapper.className = 'mermaid-wrapper';
       const mmdContainer = document.createElement('div');
@@ -1006,9 +1041,11 @@
       try {
         const id = 'mermaid-svg-' + Math.round(Math.random() * 1000000);
         const { svg } = await mermaid.render(id, code.trim());
+        if (generation !== renderGeneration) return;
         mmdContainer.innerHTML = svg;
         attachDiagramTools(wrapper);
       } catch (err) {
+        if (generation !== renderGeneration) return;
         container.innerHTML = `
           <div class="render-error">
             <h3>
@@ -1023,7 +1060,7 @@
       }
     }
 
-    async function renderMarkdown(markdownText, container) {
+    async function renderMarkdown(markdownText, container, generation) {
       if (!window.marked) {
         container.innerText = markdownText;
         return;
@@ -1037,21 +1074,53 @@
       const tokens = marked.lexer(markdownText);
       container.innerHTML = '';
 
+      const crlf = Array.from(markdownText.matchAll(/\r\n/g), match => match.index);
+      const directions = [];
+      let nextCRLF = 0;
       let offset = 0;
       for (const token of tokens) {
         const raw = token.raw || '';
+        const start = offset;
+        offset += raw.length;
+        while (nextCRLF < crlf.length && crlf[nextCRLF] < offset) {
+          offset++;
+          nextCRLF++;
+        }
+        if (token.type === 'space') continue;
+        if (token.type === 'mvDirectionOpen') {
+          directions.push(token.dir);
+          continue;
+        }
+        if (directions.length && token.type === 'html' && raw.trim().toLowerCase() === '</div>') {
+          directions.pop();
+          continue;
+        }
+
         const single = [token];
         // `marked.parser` reads link definitions off the array itself.
         single.links = tokens.links || {};
 
         const wrapper = document.createElement('div');
         wrapper.className = 'mv-block';
-        wrapper.setAttribute('data-mv-start', String(offset));
-        wrapper.setAttribute('data-mv-length', String(raw.length));
+        if (directions.length) wrapper.dir = directions[directions.length - 1];
+        wrapper.setAttribute('data-mv-start', String(start));
+        wrapper.setAttribute('data-mv-length', String(offset - start));
         wrapper.innerHTML = marked.parser(single);
         container.appendChild(wrapper);
+      }
 
-        offset += raw.length;
+      // Native HTML directionality handles first-strong text and mixed scripts.
+      // Capture the nodes before adding dir so each list item and cell can
+      // choose its own direction, while authored HTML direction stays inherited.
+      const prose = 'h1,h2,h3,h4,h5,h6,p,li,ul,ol,blockquote,table,th,td';
+      const automatic = Array.from(container.querySelectorAll(prose)).filter(el => !el.closest('[dir]'));
+      for (const element of automatic) {
+        element.dir = 'auto';
+        // HTML excludes descendants with their own dir from first-strong
+        // resolution. Resolve the container before assigning its children.
+        if (element.matches('ul,ol,blockquote,table')) {
+          element.dir = element.matches(':dir(rtl)') ? 'rtl' : 'ltr';
+        }
       }
 
       const checkboxes = container.querySelectorAll('input[type="checkbox"]');
@@ -1083,9 +1152,11 @@
         try {
           const id = 'mermaid-embedded-' + i + '-' + Math.round(Math.random() * 10000);
           const { svg } = await mermaid.render(id, diagramCode.trim());
+          if (generation !== renderGeneration) return;
           mmdContainer.innerHTML = svg;
           attachDiagramTools(wrapper);
         } catch (err) {
+          if (generation !== renderGeneration) return;
           wrapper.parentNode.replaceChild(preEl, wrapper);
         }
       }
@@ -1362,7 +1433,7 @@
       const length = parseInt(wrapper.getAttribute('data-mv-length'), 10);
       if (Number.isNaN(start) || Number.isNaN(length)) return;
 
-      const source = currentSource.substr(start, length).replace(/\n+$/, '');
+      const source = currentSource.substr(start, length).replace(/[\r\n]+$/, '');
       const editor = document.createElement('textarea');
       editor.className = 'mv-block-editor';
       editor.value = source;
@@ -1371,7 +1442,7 @@
       editor.setAttribute('dir', 'auto');
       editor.spellcheck = false;
 
-      const rendered = wrapper.innerHTML;
+      const rendered = Array.from(wrapper.childNodes);
       closeInsertMenu();
       closeCopyMenu();
       wrapper.innerHTML = '';
@@ -1413,7 +1484,8 @@
       const state = activeBlockEditor;
       activeBlockEditor = null;
       state.wrapper.classList.remove('editing');
-      state.wrapper.innerHTML = state.rendered;
+      if (state.wrapper.dataset.placeholder) state.wrapper.remove();
+      else state.wrapper.replaceChildren(...state.rendered);
     }
 
     function commitBlockEdit() {
@@ -1425,19 +1497,21 @@
       const updated = state.editor.value;
       const original = currentSource.substr(state.start, state.length);
 
-      if (updated === original.replace(/\n+$/, '')) {
-        state.wrapper.innerHTML = state.rendered;
+      if (updated === original.replace(/[\r\n]+$/, '').replace(/\r\n?/g, '\n')) {
+        if (state.wrapper.dataset.placeholder) state.wrapper.remove();
+        else state.wrapper.replaceChildren(...state.rendered);
         return;
       }
 
       // Keep the block separation the original had, so committing an edit
       // never welds two blocks together.
-      const trailing = original.match(/\n+$/);
+      const trailing = original.match(/[\r\n]+$/);
+      const newline = (original.match(/\r\n|\r|\n/) || currentSource.match(/\r\n|\r|\n/) || ['\n'])[0];
       postToHost({
         action: 'blockEdited',
         start: state.start,
         length: state.length,
-        text: updated + (trailing ? trailing[0] : '')
+        text: updated.replace(/\n/g, newline) + (trailing ? trailing[0] : '')
       });
     }
 
@@ -1586,9 +1660,30 @@
     }
 
     let currentZoom = 1.0;
-    function setZoom(factor) {
+    let zoomAnimation;
+    function setZoom(factor, animate = true) {
+      if (factor === currentZoom) return;
+      const content = document.getElementById('content');
+      const visibleScale = zoomAnimation
+        ? new DOMMatrixReadOnly(getComputedStyle(content).transform).a
+        : 1;
+      zoomAnimation?.cancel();
+      zoomAnimation = null;
+      const anchor = document.elementFromPoint(innerWidth / 2, Math.min(40, innerHeight / 2))?.closest('.mv-block');
+      const previousTop = anchor?.getBoundingClientRect().top;
+      const startScale = visibleScale * currentZoom / factor;
       currentZoom = factor;
-      document.body.style.zoom = currentZoom;
+      document.body.style.zoom = factor;
+      if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - previousTop);
+      if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      // Reflow once at the destination size. Only the compositor runs per frame.
+      const origin = '50% ' + (-content.getBoundingClientRect().top / factor) + 'px';
+      const animation = content.animate([
+        { transformOrigin: origin, transform: 'scale(' + startScale + ')' },
+        { transformOrigin: origin, transform: 'scale(1)' }
+      ], { duration: 170, easing: 'cubic-bezier(.2,.75,.25,1)' });
+      zoomAnimation = animation;
+      animation.onfinish = () => { if (zoomAnimation === animation) zoomAnimation = null; };
     }
   </script>
 </body>

@@ -13,6 +13,7 @@ struct RichTextCanvas: NSViewRepresentable {
     /// something, and re-projected only when it changes underneath us.
     @Binding var markdown: String
 
+    var zoomLevel: CGFloat = 1
     var theme: DocumentTheme = .standard
     var isEditable: Bool = true
     var onSelectionChange: ((String?) -> Void)?
@@ -31,7 +32,7 @@ struct RichTextCanvas: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = DocumentZoomScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.borderType = .noBorder
@@ -80,10 +81,12 @@ struct RichTextCanvas: NSViewRepresentable {
 
         context.coordinator.project(markdown: markdown, theme: theme)
         onTextViewReady?(textView)
+        scrollView.displayZoom(zoomLevel, animated: false)
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        (scrollView as? DocumentZoomScrollView)?.displayZoom(zoomLevel, animated: !context.environment.accessibilityReduceMotion)
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? CanvasTextView else { return }
 
@@ -429,7 +432,7 @@ final class CanvasTextView: NSTextView {
                     } else {
                         storage.addAttribute(
                             .font,
-                            value: NSFont.monospacedSystemFont(ofSize: theme.codeSize, weight: .regular),
+                            value: MarkowskiTypography.font(size: theme.codeSize, weight: .regular),
                             range: subrange
                         )
                     }
@@ -578,7 +581,7 @@ final class CanvasTextView: NSTextView {
     private func armTypingAttributes(for descriptor: ParagraphDescriptor) {
         let font: NSFont
         if case .code = descriptor.role {
-            font = .monospacedSystemFont(ofSize: theme.codeSize, weight: .regular)
+            font = MarkowskiTypography.font(size: theme.codeSize, weight: .regular)
         } else {
             font = RichTextRenderer.baseFont(for: descriptor.role, theme: theme, text: "")
         }

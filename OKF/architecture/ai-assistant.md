@@ -53,8 +53,7 @@ any `blockId` a model sends.
 Each provider has its own stable `keychainAccount` (for example
 `gemini_api_key`, `anthropic_api_key`, or `groq_api_key`).
 [KeychainService](/components/keychain-service.md)
-reads/writes them via macOS Keychain Services, with a base64-in-`UserDefaults`
-fallback only when Keychain access itself is unavailable. The
+stores keys in macOS Keychain and migrates legacy base64 preferences on successful secure storage. The
 [AISettingsView](/views/ai-settings-view.md) is the only place keys are
 entered.
 
@@ -130,14 +129,12 @@ When the assistant's response includes a document rewrite, it becomes an
 `AIEditProposal` (`summary`, `updatedDocument`, `originalDocument`, `originalHash`,
 `status: pending|applied|discarded|reverted`). `originalHash` is the same
 SHA-256 hash produced by
-[DocumentSafetyService](/components/document-safety-service.md), so the
-app can refuse to apply a proposal computed against a version of the
-document that has since changed. [DiffEngine](/components/diff-engine.md)
+[DocumentSafetyService](/components/document-safety-service.md), to identify the original contents. Three-way merge preserves independent changes to the live document. [DiffEngine](/components/diff-engine.md)
 computes an LCS-based line diff between the current text and
 `updatedDocument`, rendered by [DiffReviewSheet](/views/diff-review-sheet.md)
 and [AIDiffView](/views/diff-review-sheet.md) before the user accepts or
 discards it. The original snapshot remains attached to the committed proposal,
-so the latest AI change always exposes both native Undo and deterministic Revert.
+so the latest AI change supports a guarded Revert. Native Undo remains available via the macOS Edit menu.
 
 # Content blocks, not just chat bubbles
 
@@ -147,3 +144,7 @@ flat string, so the sidebar can give a cited document location or a diff
 its own UI treatment instead of collapsing everything into prose. Legacy
 messages without `blocks` are synthesized on the fly from
 `content`/`documentLocation`/`editProposal` (`AIMessage.contentBlocks`).
+
+Each new proposal carries a document identifier. Saved files use a hash of their standardized path, and an untitled window uses its own identifier through first save in that window. Historical proposals without an identifier can be reviewed. Applying or reverting requires a match with the current document as well as the content and disk checks.
+
+The system instruction labels document and selection data with delimiters chosen to avoid literal closing tags in the text. Validation and user review remain necessary. For invalid block operations, the service can request one correction in the same cancellable task, after recording the prior usage and checking the remaining budget. Anthropic requests opt into ephemeral system-prompt caching. Its input, cache, and cumulative output counters are combined across stream events; prices and cache hits depend on the provider.

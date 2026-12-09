@@ -47,3 +47,7 @@ lands or the document is untouched.
 "Add a row to table". The proposal carries these, so the review can say what
 is about to change before showing a single character of diff. That is the
 practical payoff of a scoped edit over a regenerated file.
+
+An insertion anchor must resolve when supplied, and an empty rewrite is rejected. For a pinned document selection, Markowski checks the byte boundaries of the unique passage before offering a proposal. Scoped block serialization may normalize Markdown, so the replacement is spliced into the original bytes when the unchanged boundaries match the serialized base. Ambiguous and out-of-scope changes produce a recoverable error.
+
+For batches, inserts after the same handle keep their listed order; an expanded replacement advances that handle’s insertion cursor. The `end` anchor appends to the last original block. Table row 0 is the header, and body row numbering is translated to the internal zero-based index before insertion or deletion. A header delete is rejected.

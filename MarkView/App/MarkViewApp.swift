@@ -21,6 +21,19 @@ struct MarkViewApp: App {
         }
         .defaultSize(width: 820, height: 540)
         .windowResizability(.contentMinSize)
+        .commands { UtilityCommands() }
+
+        Window("Software Update", id: "software-update") {
+            SoftwareUpdatesView()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+
+        Window("Keyboard Shortcuts", id: "keyboard-shortcuts") {
+            ShortcutReference()
+        }
+        .defaultSize(width: 460, height: 520)
+        .commandsRemoved()
 
         DocumentGroup(newDocument: MarkViewDocument()) { file in
             ContentView(document: file.$document, fileURL: file.fileURL)

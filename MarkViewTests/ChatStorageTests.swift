@@ -283,6 +283,54 @@ final class ChatStorageTests: XCTestCase {
         XCTAssertEqual(store.attachments.totalBytes, 0)
     }
 
+    func testAbandonedRequestCannotChangeTheNewChatsState() async throws {
+        let service = AIService(sessions: store)
+        service.selectedModel = AIModel(id: "mock-model-fast", displayName: "Mock", provider: .mock)
+        let task = try XCTUnwrap(service.sendMessage(prompt: "Summarize", documentText: "draft",
+            selectedText: nil, documentType: "md", fileURL: nil))
+        service.startNewChat()
+        await task.value
+        XCTAssertEqual(service.currentState, .idle)
+        XCTAssertTrue(service.conversation.isEmpty)
+    }
+
+    func testProposalsStayWithTheirDocumentAcrossHistoryAndFirstSave() throws {
+        let first = AIService(sessions: store)
+        let second = AIService(sessions: store)
+        let urlA = root.appendingPathComponent("a.md")
+        let urlB = root.appendingPathComponent("b.md")
+        func proposal(for url: URL?) -> AIEditProposal {
+            AIEditProposal(summary: "Add title", updatedDocument: "# Title", originalHash: "same",
+                           sourceDocumentID: first.documentID(for: url))
+        }
+        let saved = try JSONDecoder().decode(AIEditProposal.self, from: JSONEncoder().encode(proposal(for: urlA)))
+        XCTAssertTrue(second.owns(saved, fileURL: urlA))
+        XCTAssertFalse(second.owns(saved, fileURL: urlB))
+        let untitled = proposal(for: nil)
+        XCTAssertTrue(first.owns(untitled, fileURL: urlA))
+        XCTAssertFalse(second.owns(untitled, fileURL: nil))
+        let legacy = AIEditProposal(summary: "Old", updatedDocument: "edit", originalHash: "same")
+        XCTAssertFalse(first.owns(legacy, fileURL: urlA))
+    }
+
+    func testDiscardTargetsTheCardEvenWhenAnotherProposalIsActive() {
+        let service = AIService(sessions: store)
+        let older = AIEditProposal(summary: "Earlier", updatedDocument: "A", originalHash: "a")
+        let newer = AIEditProposal(summary: "Later", updatedDocument: "B", originalHash: "b")
+        service.conversation = [older, newer].map {
+            AIMessage(sender: .assistant, content: $0.summary, editProposal: $0, blocks: [.editProposal($0)])
+        }
+        service.activeProposal = newer
+        service.currentState = .proposedEdit(newer)
+        service.discardProposal(older)
+        XCTAssertEqual(service.conversation.map { $0.editProposal?.status }, [.discarded, .pending])
+        XCTAssertEqual(service.activeProposal?.id, newer.id)
+        XCTAssertEqual(service.currentState, .proposedEdit(newer))
+        service.deleteAllChats()
+        XCTAssertNil(service.activeProposal)
+        XCTAssertEqual(service.currentState, .idle)
+    }
+
     func testEachReplyKeepsTheStoredChatUpToDate() {
         let service = AIService(sessions: store)
         service.conversation = [AIMessage(sender: .user, content: "q")]
@@ -345,5 +393,125 @@ final class ChatStorageTests: XCTestCase {
         let c = AttachmentStore.hash(of: Data("different".utf8))
         XCTAssertEqual(a, b)
         XCTAssertNotEqual(a, c)
+    }
+}
+
+@MainActor
+final class AIRepairLifecycleTests: XCTestCase {
+    private final class ScriptedProvider: AIProvider {
+        let providerType: AIProviderType = .mock
+        let responses: [String]
+        private(set) var contexts: [String] = []
+        private(set) var histories: [[String]] = []
+        private(set) var outputLimits: [Int?] = []
+
+        init(_ responses: [String]) { self.responses = responses }
+        func fetchModels(apiKey: String) async throws -> [AIModel] { [] }
+        func testConnection(apiKey: String) async throws -> Bool { true }
+
+        func streamResponse(prompt: String, documentText: String, selectedText: String?,
+                            documentType: String, history: [AIMessage], images: [AIImageAttachment],
+                            blockListing: String?, model: AIModel, apiKey: String,
+                            maxOutputTokens: Int?, reasoningEffort: AIReasoningEffort?) -> AsyncThrowingStream<AIStreamEvent, Error> {
+            contexts.append([prompt, documentText, selectedText ?? "", blockListing ?? ""].joined(separator: "\n"))
+            histories.append(history.map(\.content))
+            let index = outputLimits.count
+            outputLimits.append(maxOutputTokens)
+            return AsyncThrowingStream { stream in
+                guard index < responses.count else {
+                    XCTFail("Unexpected extra request")
+                    stream.finish()
+                    return
+                }
+                stream.yield(.text(responses[index]))
+                stream.yield(.usage(.init(inputTokens: 320, outputTokens: 80)))
+                stream.finish()
+            }
+        }
+    }
+
+    private let invalid = #"{"type":"document_operations","operations":[{"op":"deleteBlock","block":"b999"}]}"#
+    private let valid = #"{"type":"document_operations","operations":[{"op":"replaceBlock","block":"b1","markdown":"Edited"}]}"#
+
+    private func runTurn(responses: [String], limit: Int, document: String = "Draft",
+                         selection: String? = nil, selectionOnly: Bool = false,
+                         check: (AIService, ScriptedProvider, AIModel) -> Void) async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let store = AITokenUsageStore(defaults: defaults)
+        let provider = ScriptedProvider(responses)
+        let service = AIService(sessions: ChatSessionStore(root: root), tokenUsage: store,
+                                providers: [.mock: provider], credential: { _ in "" })
+        let model = AIModel(id: "repair-test", displayName: "Repair test", provider: .mock)
+        service.selectedModel = model
+        var policy = store.policy(for: model)
+        policy.tokenLimit = limit
+        store.updatePolicy(policy)
+        if selectionOnly { service.conversation = [AIMessage(sender: .user, content: "private-history")] }
+        let task = try XCTUnwrap(service.sendMessage(prompt: "Edit", documentText: document,
+            selectedText: selection, documentType: "md", fileURL: nil, selectionOnly: selectionOnly))
+        await task.value
+        check(service, provider, model)
+    }
+
+    func testRepairProducesOneProposalAndAccountsForBothAttempts() async throws {
+        try await runTurn(responses: [invalid, valid], limit: 2_000) { service, provider, model in
+            XCTAssertEqual(provider.outputLimits.count, 2)
+            XCTAssertLessThan(provider.outputLimits.last.flatMap { $0 } ?? Int.max, 1_600)
+            XCTAssertEqual(service.tokenUsageStore.usage(for: model).totalTokens, 800)
+            XCTAssertEqual(service.activeProposal?.updatedDocument.trimmingCharacters(in: .whitespacesAndNewlines), "Edited")
+            XCTAssertEqual(service.conversation.count, 2)
+        }
+    }
+
+    func testRepairStopsWhenFirstAttemptExhaustsBudget() async throws {
+        try await runTurn(responses: [invalid], limit: 400) { service, provider, model in
+            XCTAssertEqual(provider.outputLimits.count, 1)
+            XCTAssertEqual(service.tokenUsageStore.usage(for: model).totalTokens, 400)
+            XCTAssertNil(service.activeProposal)
+            guard case .failed = service.currentState else { return XCTFail("Expected budget error") }
+        }
+    }
+
+    func testSecondInvalidResponseStopsWithoutAnEdit() async throws {
+        try await runTurn(responses: [invalid, invalid], limit: 2_000) { service, provider, _ in
+            XCTAssertEqual(provider.outputLimits.count, 2)
+            XCTAssertNil(service.activeProposal)
+            guard case .failed = service.currentState else { return XCTFail("Expected validation error") }
+        }
+    }
+}
+
+extension AIRepairLifecycleTests {
+    func testSelectionOnlyRepairKeepsFullDocumentAndHistoryLocal() async throws {
+        let original = "private-prefix\n\nمتن نمونه\n\nprivate-suffix"
+        try await runTurn(responses: [invalid, valid], limit: 2_000, document: original,
+                          selection: "متن نمونه", selectionOnly: true) { service, provider, _ in
+            XCTAssertEqual(provider.contexts.count, 2)
+            XCTAssertEqual(provider.histories.first, [])
+            for context in provider.contexts {
+                XCTAssertTrue(context.contains("متن نمونه"))
+                XCTAssertFalse(context.contains("private-"))
+            }
+            XCTAssertFalse(provider.histories.flatMap { $0 }.contains { $0.contains("private-") })
+            XCTAssertEqual(service.activeProposal?.updatedDocument, "private-prefix\n\nEdited\n\nprivate-suffix")
+        }
+    }
+
+    func testSelectionOnlyRefusesMissingOrAmbiguousPassageBeforeSending() {
+        let provider = ScriptedProvider([])
+        let service = AIService(providers: [.mock: provider], credential: { _ in "" })
+        for selection in [nil, "", "a", "old text"] as [String?] {
+            XCTAssertNil(service.sendMessage(prompt: "Edit", documentText: "aaa", selectedText: selection,
+                                              documentType: "md", fileURL: nil, selectionOnly: true))
+            guard case .failed = service.currentState else { return XCTFail("Expected a selection error") }
+        }
+        XCTAssertTrue(service.conversation.isEmpty)
+        XCTAssertTrue(provider.outputLimits.isEmpty)
     }
 }

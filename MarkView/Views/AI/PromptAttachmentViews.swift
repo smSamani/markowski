@@ -67,16 +67,16 @@ struct ExtractedDocumentSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: document.kind.symbolName)
-                    .font(.system(size: 15))
+                    .font(.vazir(size: 15))
                     .foregroundStyle(MarkViewDesign.accent)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(document.fileName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.vazir(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text("\(document.summary) · \(document.text.count) characters read")
-                        .font(.system(size: 10.5))
+                        .font(.vazir(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
 
@@ -98,10 +98,10 @@ struct ExtractedDocumentSheet: View {
             if document.isTruncated {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
+                        .font(.vazir(size: 10))
                         .foregroundStyle(.orange)
                     Text("This file was longer than fits in one prompt, so only the beginning is attached.")
-                        .font(.system(size: 10.5))
+                        .font(.vazir(size: 10.5))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
@@ -112,7 +112,7 @@ struct ExtractedDocumentSheet: View {
 
             ScrollView {
                 Text(document.text)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(.vazir(size: 11.5))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
@@ -143,23 +143,23 @@ struct ComposerDocumentChip: View {
         Button(action: onOpen) {
             HStack(spacing: 8) {
                 Image(systemName: document.kind.symbolName)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.vazir(size: 15, weight: .regular))
                     .foregroundStyle(MarkViewDesign.accent)
                     .frame(width: 20)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(document.fileName)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.vazir(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     HStack(spacing: 4) {
                         Text(document.summary)
-                            .font(.system(size: 10))
+                            .font(.vazir(size: 10))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         if document.isTruncated {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 8))
+                                .font(.vazir(size: 8))
                                 .foregroundStyle(.orange)
                         }
                     }
@@ -184,7 +184,7 @@ struct ComposerDocumentChip: View {
         .overlay(alignment: .topTrailing) {
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 13))
+                    .font(.vazir(size: 13))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(Color.white, Color.black.opacity(0.55))
             }
@@ -210,11 +210,11 @@ struct ComposerDocumentLoadingChip: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(fileName)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.vazir(size: 11.5, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text("Reading…")
-                    .font(.system(size: 10))
+                    .font(.vazir(size: 10))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: 150, alignment: .leading)
@@ -267,7 +267,7 @@ struct ComposerImageChip: View {
                     .aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: "photo")
-                    .font(.system(size: 18))
+                    .font(.vazir(size: 18))
                     .foregroundStyle(.secondary)
             }
         }
@@ -289,12 +289,12 @@ struct ComposerImageChip: View {
                     .fill(Color.black.opacity(0.42))
 
                 Image(systemName: "eye")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.vazir(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.bottom, 14)
 
                 Text(attachment.dimensionsDescription)
-                    .font(.system(size: 8.5, weight: .medium))
+                    .font(.vazir(size: 8.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
                     .padding(.horizontal, 3)
@@ -311,7 +311,7 @@ struct ComposerImageChip: View {
         if isHovered {
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.vazir(size: 7.5, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 15, height: 15)
                     .background(Circle().fill(Color.black.opacity(0.72)))
@@ -382,20 +382,20 @@ struct ComposerFailedChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10))
+                .font(.vazir(size: 10))
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 1) {
                 Text(fileName)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.vazir(size: 11, weight: .medium))
                     .lineLimit(1)
                 Text(message)
-                    .font(.system(size: 9.5))
+                    .font(.vazir(size: 9.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.vazir(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
@@ -426,22 +426,22 @@ struct PastedTextChip: View {
         Button(action: onOpen) {
             HStack(spacing: 7) {
                 Image(systemName: "doc.plaintext")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.vazir(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.vazir(size: 11.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(item.summary)
-                        .font(.system(size: 9.5))
+                        .font(.vazir(size: 9.5))
                         .foregroundStyle(.secondary)
                 }
 
                 if isHovered {
                     Button(action: onRemove) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.vazir(size: 8, weight: .bold))
                             .foregroundStyle(.secondary)
                             .frame(width: 15, height: 15)
                             .contentShape(Rectangle())
@@ -487,14 +487,14 @@ struct PastedTextEditorSheet: View {
                 Image(systemName: "doc.plaintext")
                     .foregroundStyle(.secondary)
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.vazir(size: 13, weight: .semibold))
                 Text("\(text.count) chars")
-                    .font(.system(size: 11))
+                    .font(.vazir(size: 11))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(role: .destructive, action: onRemove) {
                     Label("Remove", systemImage: "trash")
-                        .font(.system(size: 11.5))
+                        .font(.vazir(size: 11.5))
                 }
                 .buttonStyle(.borderless)
             }
@@ -535,16 +535,16 @@ struct ImagePreviewSheet: View {
                 Image(systemName: "photo")
                     .foregroundStyle(.secondary)
                 Text(attachment.fileName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.vazir(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Text("\(attachment.dimensionsDescription) · \(attachment.byteCountDescription)")
-                    .font(.system(size: 11))
+                    .font(.vazir(size: 11))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let onRemove {
                     Button(role: .destructive, action: onRemove) {
                         Label("Remove", systemImage: "trash")
-                            .font(.system(size: 11.5))
+                            .font(.vazir(size: 11.5))
                     }
                     .buttonStyle(.borderless)
                 }
@@ -602,7 +602,7 @@ struct PlainTextEditor: NSViewRepresentable {
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.font = MarkowskiTypography.font(size: 12, weight: .regular)
         textView.textContainerInset = NSSize(width: 10, height: 10)
         textView.delegate = context.coordinator
         textView.string = text

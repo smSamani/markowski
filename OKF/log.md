@@ -1,5 +1,21 @@
 # Directory Update Log
 
+## 2026-12-09
+
+* Released Markowski 1.0 with a stable GitHub Releases update channel and a universal macOS installer.
+
+* Added window-scoped zoom, a keyboard shortcut reference and a preview update check with a versioned macOS Installer package.
+
+* Bundled Vazir for document and inspector typography, displayed named-step TeX chains as selectable text, kept block actions inside the preview margin, and isolated live resizing from preference writes and transcript formatting.
+
+* Aligned the Preview reading column for mixed Persian and English, removed blank editing rows and hover-induced shifts, and used the native text background for the light Editor canvas.
+
+* Added selection-only requests, source-preserving block edits and independent block review. Moved request preparation and Source diff calculation off the main actor.
+
+* Integrated the two AI reviews: three-way apply/revert, ordered insertions and row addressing, one budgeted repair, safer data delimiters and Anthropic cache/usage handling. Added repeatable core checks and a shared native test scheme.
+
+* Reviewed the agentic edit workflow. Updated the AI, document safety, Keychain, renderer, and sidebar concepts for scoped edits, request cancellation, conflict handling, and credential migration.
+
 ## 2026-08-14
 * **Updated**: Reorganized each model's token-policy editor into a clear primary controls row and a dedicated full-width Reset schedule bar. Manual/Daily behavior now has an icon and inline explanation, while Reset now sits beside the schedule and disables when there is no usage to clear.
 * **Updated**: Reframed the Markowski app icon from the supplied master artwork with a subtle scale increase and lower optical placement, reducing the empty lower inset inside the macOS icon mask while preserving the full face and silhouette.

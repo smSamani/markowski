@@ -8,15 +8,18 @@ struct DocumentSafetyService {
         return hashed.compactMap { String(format: "%02x", $0) }.joined()
     }
 
-    static func hasFileChangedExternally(fileURL: URL?, originalHash: String) -> Bool {
-        guard let url = fileURL else { return false }
-        do {
-            let currentText = try String(contentsOf: url, encoding: .utf8)
-            let currentHash = computeHash(text: currentText)
-            return currentHash != originalHash
-        } catch {
-            return false
+    /// Autosave can lag behind the editor. Confirm that disk is a known
+    /// version before merging local edits against the proposal's snapshot.
+    static func diskConflict(currentText: String, fileURL: URL?, lastSyncedText: String?) -> String? {
+        guard let fileURL else { return nil }
+        guard let diskText = try? DocumentLoader.loadString(from: fileURL) else {
+            return "Markowski couldn’t read the file. Check that it is accessible and try again."
         }
+        guard diskText.utf8.elementsEqual(currentText.utf8)
+                || lastSyncedText.map({ diskText.utf8.elementsEqual($0.utf8) }) == true else {
+            return "The file changed on disk. Review the version on disk before changing this document."
+        }
+        return nil
     }
 
     /// Writes a document straight to disk.

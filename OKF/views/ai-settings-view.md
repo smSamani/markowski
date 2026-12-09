@@ -42,3 +42,5 @@ be saved, replaced, removed, or tested with
 providers. Logos are bundled in `Assets.xcassets`; the page does not load
 remote artwork. It also explains that document content remains local unless
 the user explicitly sends a request.
+
+Key removal reports Keychain errors before changing the configured-provider UI. Successful secure saves can migrate values created by older builds.
