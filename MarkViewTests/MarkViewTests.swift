@@ -335,7 +335,7 @@ final class MarkViewTests: XCTestCase {
         // document — see AIOperationTests.
         XCTAssertTrue(instruction.contains("document_operations"))
         XCTAssertTrue(instruction.contains("3., 2., 1."))
-        XCTAssertTrue(instruction.contains("verify that the complete updated document actually contains the requested result"))
+        XCTAssertTrue(instruction.contains("verify that your operations actually produce the requested result"))
     }
 
     func testEditProposalKeepsOriginalDocumentForRevert() {
