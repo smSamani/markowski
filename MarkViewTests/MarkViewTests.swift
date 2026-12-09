@@ -447,7 +447,7 @@ final class MarkViewTests: XCTestCase {
     /// Exercise the same native TextKit blocks and width range used by the AI inspector.
     @MainActor
     func testContinuousReplyResizePreservesSelectionAndReflowsText() throws {
-        let prose = String(repeating: "پاسخ آزمایشی دربارهٔ نتیجهٔ بررسی و تغییرات بعدی. ", count: 12)
+        let prose = Array(repeating: "پاسخ آزمایشی دربارهٔ نتیجهٔ بررسی و تغییرات بعدی.", count: 12).joined(separator: " ")
         let markdown = (1...10).map { "## بخش \($0)\n\n" + prose }.joined(separator: "\n\n")
         let hosting = NSHostingView(rootView: MarkdownBlocksView(markdown: markdown))
         func resize(_ width: Int) {
