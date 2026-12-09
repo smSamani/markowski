@@ -45,3 +45,10 @@ incomplete — a renamed type, a new provider, a changed flow — update the
 corresponding `OKF/**/*.md` file in the same change, and add an entry to
 [`OKF/log.md`](OKF/log.md). Stale docs are worse than no docs: prefer
 updating over leaving a note.
+
+## Skills
+
+Agent skills for this repo live in [`.claude/skills/`](.claude/skills/).
+Before starting a task, check
+[`.claude/skills/skill-router/SKILL.md`](.claude/skills/skill-router/SKILL.md)
+and its catalog for skills that fit the task, and follow the ones that do.

@@ -29,6 +29,12 @@ Icon?
 .idea/
 *.swp
 
-# Agent scratch space
+# Agent scratch space (but keep the shared skills, hooks and settings)
 scratch/
-.claude/
+.claude/*
+!.claude/skills/
+!.claude/vendor/
+!.claude/hooks/
+!.claude/settings.json
+.claude/**/node_modules/
+.claude/**/.venv/
