@@ -58,7 +58,7 @@
       border: none;
       background: transparent;
       color: inherit;
-      font: 13px/1.55 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+      font: 13px/1.55 var(--font-body);
       resize: none;
       overflow: hidden;
       outline: none;
@@ -74,7 +74,9 @@
     .mv-block-actions {
       position: absolute;
       top: 0;
-      right: 100%;
+      left: 100%;
+      width: 34px;
+      flex-direction: column;
       display: flex;
       align-items: center;
       gap: 0;
@@ -92,6 +94,7 @@
       user-select: none;
       z-index: 5;
     }
+    .mv-block:hover, .mv-block:focus-within { z-index: 2; }
     .mv-block:hover > .mv-block-actions,
     .mv-block-actions:focus-within,
     .mv-block-actions.menu-open {
@@ -120,6 +123,7 @@
     .mv-block-actions svg { width: 13px; height: 13px; display: block; }
     .mv-block-actions .caret { width: 7px; height: 7px; opacity: 0.55; }
     .mv-block-actions .divider {
+      display: none;
       width: 1px;
       height: 15px;
       margin: 0 2px;
@@ -155,7 +159,7 @@
       border-radius: 7px;
       background: transparent;
       color: #1d1d1f;
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       text-align: left;
       cursor: default;
     }
@@ -244,7 +248,7 @@
       border-radius: 7px;
       background: transparent;
       color: #1d1d1f;
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       text-align: left;
       cursor: default;
     }
@@ -316,7 +320,7 @@
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.10);
       -webkit-backdrop-filter: saturate(180%) blur(20px);
       backdrop-filter: saturate(180%) blur(20px);
-      font: 500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: 500 12px var(--font-body);
       opacity: 0;
       transform: translateY(3px);
       pointer-events: none;
@@ -445,7 +449,7 @@
           startOnLoad: false,
           theme: isDarkMode ? 'dark' : 'default',
           securityLevel: 'loose',
-          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+          fontFamily: 'Vazir, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
           logLevel: 'error',
           // Labels as real SVG <text>, not <foreignObject>.
           //

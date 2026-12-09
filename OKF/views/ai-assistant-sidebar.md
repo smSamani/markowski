@@ -22,18 +22,9 @@ streaming a document rewrite that can't be shown raw.
 A `markdown` block is rendered by `StreamingTextView`, which splits the
 source into blocks and parses only *inline* syntax within each one.
 Handing whole Markdown to `AttributedString(markdown:)` instead collapses
-headings, lists, and code onto a single run-on line. The word-by-word
-reveal runs only while a response is streaming; a finished answer appears
-whole rather than replaying the typewriter.
+headings, lists, and code onto a single run-on line. The view follows the provider’s batched updates, with a small progress indicator that respects Reduce Motion. Completed messages render immediately.
 
-Each prose block independently resolves its base writing direction from its
-first strong character. Persian-first paragraphs and list items use RTL
-paragraph layout and the bundled IRANSansX family, while embedded Latin runs
-remain ordered by AppKit's Unicode bidi engine. The same direction and font
-selection is applied to the user bubble and prompt editor. Fenced code remains
-LTR and monospaced; its language tag is retained and a semantic adaptive
-palette highlights keywords, strings, numbers, types, functions, and comments
-inside a dedicated light/dark code surface.
+Vazir is bundled for Persian and English labels, replies and the composer. Each prose block chooses direction from its first strong character. Named-step TeX chains in assistant prose are displayed with Unicode arrows. The original message remains available for copying and fenced code retains its literal text. TextKit reflows at the new width during resizing and only rebuilds attributed text when its rendering inputs change.
 
 The sidebar gates on `AIService.missingKeyProvider` — the provider a
 request would actually use — not on whichever provider was toggled last.
@@ -84,7 +75,7 @@ line is brought into view, keeping the latest typed line visible by default;
 the user can scroll back to earlier lines and the next edit returns the view
 to the caret. Return sends the prompt; Shift+Return inserts a new line. It
 intentionally has no audio-input control.
-The placeholder is drawn by the native text editor, so it disappears on the same edit that inserts the first character. Assistant markdown is revealed by word-sized updates at a fast cadence, including after a response has been committed; the response row also enters with a short fade/spring transition. Reduce Motion removes the spatial offset and softens the row transition, while the content reveal remains available as response-progress feedback. The sidebar and resize handle enter from the trailing edge together with a spring transition.
+The placeholder is drawn by the native text editor, so it disappears on the same edit that inserts the first character. New response rows have a short entrance transition.
 The model popover includes a search field and lists all configured-provider
 models in one vertical list, so an unconfigured OpenAI provider contributes
 no models.

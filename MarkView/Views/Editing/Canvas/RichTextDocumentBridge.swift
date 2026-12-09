@@ -461,7 +461,7 @@ enum RichTextRenderer {
         // An image that could not be loaded still has to read as an image
         // rather than as an empty gap.
         if attachment.image == nil {
-            attributes[.font] = NSFont.systemFont(ofSize: theme.bodySize)
+            attributes[.font] = MarkowskiTypography.font(size: theme.bodySize)
             attributes[.foregroundColor] = NSColor.secondaryLabelColor
             attributes[.toolTip] = "Couldn’t find “\(image.source)”"
         }
@@ -511,7 +511,7 @@ enum RichTextRenderer {
     ) -> NSAttributedString {
         let style = paragraphStyle(for: descriptor.role, theme: theme, isRTL: false)
         return NSAttributedString(string: line, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: theme.codeSize, weight: .regular),
+            .font: MarkowskiTypography.font(size: theme.codeSize, weight: .regular),
             .foregroundColor: isRaw ? NSColor.secondaryLabelColor : NSColor.labelColor,
             .paragraphStyle: style,
             .mvParagraph: descriptor
@@ -531,7 +531,7 @@ enum RichTextRenderer {
         case .heading(let level):
             return MarkowskiTypography.font(size: theme.headingSize(level), weight: .bold, for: text)
         case .code, .raw:
-            return .monospacedSystemFont(ofSize: theme.codeSize, weight: .regular)
+            return MarkowskiTypography.font(size: theme.codeSize, weight: .regular)
         default:
             return MarkowskiTypography.font(size: theme.bodySize, weight: .regular, for: text)
         }
@@ -546,7 +546,7 @@ enum RichTextRenderer {
         var font: NSFont
 
         if run.style.contains(.code) {
-            font = .monospacedSystemFont(ofSize: theme.codeSize, weight: .regular)
+            font = MarkowskiTypography.font(size: theme.codeSize, weight: .regular)
         } else {
             let weight: NSFont.Weight
             if case .heading = descriptor.role {

@@ -1,3 +1,24 @@
+@font-face {
+  font-family: Vazir;
+  src: url("fonts/Vazir/Vazir-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Vazir;
+  src: url("fonts/Vazir/Vazir-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Vazir;
+  src: url("fonts/Vazir/Vazir-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   --bg-color: #ffffff;
   --text-color: #2f3037;
@@ -25,8 +46,8 @@
   --error-border: rgba(218, 83, 105, 0.45);
   --error-text: #a42e49;
   --accent-color: #0a84ff;
-  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --font-mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --font-body: Vazir, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: Vazir, "SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {

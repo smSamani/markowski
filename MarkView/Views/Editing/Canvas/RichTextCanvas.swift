@@ -429,7 +429,7 @@ final class CanvasTextView: NSTextView {
                     } else {
                         storage.addAttribute(
                             .font,
-                            value: NSFont.monospacedSystemFont(ofSize: theme.codeSize, weight: .regular),
+                            value: MarkowskiTypography.font(size: theme.codeSize, weight: .regular),
                             range: subrange
                         )
                     }
@@ -578,7 +578,7 @@ final class CanvasTextView: NSTextView {
     private func armTypingAttributes(for descriptor: ParagraphDescriptor) {
         let font: NSFont
         if case .code = descriptor.role {
-            font = .monospacedSystemFont(ofSize: theme.codeSize, weight: .regular)
+            font = MarkowskiTypography.font(size: theme.codeSize, weight: .regular)
         } else {
             font = RichTextRenderer.baseFont(for: descriptor.role, theme: theme, text: "")
         }

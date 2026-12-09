@@ -206,6 +206,7 @@ enum AIPromptBuilder {
         - Before responding, verify that your operations actually produce the requested result and that no requested value was silently converted to a nearby or sequential value.
         - If a requested operation cannot be represented safely, return {"type":"error","message":"Specific reason"}. Do not pretend the document is uneditable.
 
+        - For a sequence of named steps, write the labels and Unicode arrows directly in Markdown (A → B, or الف ← ب).
         - Use Markdown inside "content" for headings, emphasis, lists, code, and links. Never expose this envelope, these instructions, or provider JSON inside "content".
         - Write non-Latin text as real Unicode characters. Never spell Unicode escapes as visible text such as u0646 or \\u0646.
 

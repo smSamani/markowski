@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Bundled Vazir for document and inspector typography, displayed named-step TeX chains as selectable text, kept block actions inside the preview margin, and isolated live resizing from preference writes and transcript formatting.
+
 * Aligned the Preview reading column for mixed Persian and English, removed blank editing rows and hover-induced shifts, and used the native text background for the light Editor canvas.
 
 * Added selection-only requests, source-preserving block edits and independent block review. Moved request preparation and Source diff calculation off the main actor.

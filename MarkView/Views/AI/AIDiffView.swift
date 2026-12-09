@@ -81,9 +81,9 @@ private struct DiffReviewContent: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Proposed changes", systemImage: "sparkles")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.vazir(size: 13, weight: .semibold))
                     Text(summary)
-                        .font(.system(size: 11.5))
+                        .font(.vazir(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -96,7 +96,7 @@ private struct DiffReviewContent: View {
                     Text("−\(review.diff.deletions)")
                         .foregroundStyle(.red)
                 }
-                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                .font(.vazir(size: 11.5, weight: .semibold).monospacedDigit())
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 11)
@@ -160,18 +160,18 @@ private struct DiffReviewContent: View {
     private func diffLine(_ line: DiffLine, number: String, index: Int) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Text(number)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.vazir(size: 11.5))
                 .foregroundStyle(.tertiary)
                 .frame(width: 42, alignment: .trailing)
                 .padding(.trailing, 10)
 
             Text(prefix(for: line.type))
-                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .font(.vazir(size: 12.5, weight: .semibold))
                 .foregroundStyle(prefixColor(for: line.type))
                 .frame(width: 17)
 
             Text(line.text.isEmpty ? " " : line.text)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.vazir(size: 12.5))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)

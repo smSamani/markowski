@@ -25,6 +25,9 @@ async function renderer(t) {
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     const filename = url.pathname.slice(1);
+    if (url.origin === 'http://renderer.test' && /^fonts\/Vazir\/Vazir-(Regular|Medium|Bold)\.ttf$/.test(filename)) {
+      return route.fulfill({ path: path.join(root, filename), contentType: 'font/ttf' });
+    }
     if (url.origin !== 'http://renderer.test' ||
         !['renderer.html', 'renderer.css', 'marked.min.js', 'mermaid.min.js'].includes(filename)) {
       return route.abort();
@@ -124,4 +127,25 @@ test('a blank insertion between Persian paragraphs opens an editor at the source
     return Array.from(document.querySelectorAll('.mv-block > p'), p => p.textContent);
   });
   assert.deepEqual(result, ['یک', 'سه', 'دو']);
+});
+
+test('Preview loads bundled Vazir and both block actions stay reachable in a narrow pane', async t => {
+  const page = await renderer(t);
+  await page.evaluate(() => renderDocument('# نتیجه\n\nA second paragraph', 'md', false));
+  const loaded = await page.evaluate(async () => {
+    const faces = await Promise.all([document.fonts.load('400 15px Vazir'), document.fonts.load('700 24px Vazir')]);
+    return faces.every(group => group.some(face => face.status === 'loaded'));
+  });
+  assert.ok(loaded);
+  for (const width of [280, 360, 640, 1100]) {
+    await page.setViewportSize({width, height: 560});
+    const heading = page.locator('h1');
+    await heading.hover();
+    for (const action of ['copy', 'delete']) {
+      const button = page.locator('.mv-block-actions').first().locator('[data-mv-action="' + action + '"]');
+      const rect = await button.boundingBox();
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= width);
+      await button.click({ trial: true, timeout: 2000 });
+    }
+  }
 });

@@ -20,35 +20,26 @@ enum TextDirection {
 }
 
 enum MarkowskiTypography {
-    private static var didRegisterFonts = false
-
-    static func font(size: CGFloat, weight: NSFont.Weight, for text: String) -> NSFont {
-        guard TextDirection.isRightToLeft(text) else {
-            return .systemFont(ofSize: size, weight: weight)
-        }
-
-        registerFontsIfNeeded()
-        let name: String
-        switch weight {
-        case ...NSFont.Weight.light: name = "IRANSansX-Light"
-        case NSFont.Weight.regular..<NSFont.Weight.semibold: name = "IRANSansX-Regular"
-        case NSFont.Weight.semibold..<NSFont.Weight.bold: name = "IRANSansX-DemiBold"
-        default: name = "IRANSansX-Bold"
-        }
-        return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: weight)
-    }
-
-    static func registerFontsIfNeeded() {
-        guard !didRegisterFonts else { return }
-        didRegisterFonts = true
-
-        let names = ["IRANSansX-Light", "IRANSansX-Regular", "IRANSansX-DemiBold", "IRANSansX-Bold"]
-        for name in names {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "fonts") else {
-                continue
+    private static let registration: Void = {
+        for face in ["Vazir-Regular", "Vazir-Medium", "Vazir-Bold"] {
+            if let url = Bundle.main.url(forResource: face, withExtension: "ttf", subdirectory: "fonts/Vazir") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
+    }()
+
+    static func registerFontsIfNeeded() { _ = registration }
+
+    static func font(size: CGFloat, weight: NSFont.Weight = .regular, for _: String = "") -> NSFont {
+        registerFontsIfNeeded()
+        let face = weight >= .semibold ? "Vazir-Bold" : weight >= .medium ? "Vazir-Medium" : "Vazir-Regular"
+        return NSFont(name: face, size: size) ?? .systemFont(ofSize: size, weight: weight)
+    }
+}
+
+extension Font {
+    static func vazir(size: CGFloat, weight: NSFont.Weight = .regular) -> Font {
+        Font.custom(MarkowskiTypography.font(size: size, weight: weight).fontName, fixedSize: size)
     }
 }
 
@@ -60,38 +51,18 @@ struct StreamingTextView: View {
     var onSelectionChanged: ((String) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var animator = MarkdownRevealAnimator()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            MarkdownBlocksView(markdown: animator.visibleText, onSelectionChanged: onSelectionChanged)
+            MarkdownBlocksView(markdown: fullText, onSelectionChanged: onSelectionChanged)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if isGenerating {
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.75))
-                    .frame(width: 2, height: 14)
-                    .opacity(reduceMotion ? 1 : 0.8)
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(Color.accentColor)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    .accessibilityHidden(true)
             }
-        }
-        .onAppear {
-            // A word reveal communicates response progress rather than adding
-            // decorative spatial motion, so keep it available with Reduce
-            // Motion enabled as well. A response that already finished is not
-            // progress though — replaying the typewriter made every completed
-            // answer dribble back in, so those land whole.
-            animator.update(target: fullText, animate: isGenerating)
-        }
-        .onChange(of: fullText) { _, newText in
-            animator.update(target: newText, animate: isGenerating)
-        }
-        .onChange(of: isGenerating) { _, generating in
-            if !generating {
-                animator.update(target: fullText, animate: false)
-            }
-        }
-        .onDisappear {
-            animator.cancel()
         }
     }
 }
@@ -166,7 +137,7 @@ struct MarkdownBlocksView: View {
             ? "." + String(marker.dropLast())
             : marker
         return Text(displayedMarker)
-            .font(.system(size: 13))
+            .font(.vazir(size: 13))
             .foregroundStyle(.secondary)
             .padding(.top, 1.5)
         .frame(minWidth: marker == "•" ? 8 : 22, alignment: .trailing)
@@ -226,7 +197,10 @@ struct SelectableMarkdownText: NSViewRepresentable {
     }
 
     func updateNSView(_ textView: MessageTextView, context: Context) {
+        let previous = context.coordinator.parent
         context.coordinator.parent = self
+        guard text != previous.text || font != previous.font || color != previous.color ||
+              syntaxLanguage != previous.syntaxLanguage || parseInlineMarkdown != previous.parseInlineMarkdown else { return }
         apply(to: textView)
     }
 
@@ -321,7 +295,7 @@ private struct SyntaxCodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             if let label = language, !label.isEmpty {
                 Text(label.uppercased())
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(.vazir(size: 9.5, weight: .semibold))
                     .tracking(0.55)
                     .foregroundStyle(Color(nsColor: SyntaxPalette.comment))
                     .padding(.horizontal, 11)
@@ -331,7 +305,7 @@ private struct SyntaxCodeBlock: View {
 
             SelectableMarkdownText(
                 text: text,
-                font: .monospacedSystemFont(ofSize: 12.2, weight: .regular),
+                font: MarkowskiTypography.font(size: 12.2, weight: .regular),
                 color: SyntaxPalette.plain,
                 parseInlineMarkdown: false,
                 syntaxLanguage: language ?? "plain",
@@ -471,14 +445,45 @@ final class MessageTextView: NSTextView {
         return NSSize(width: NSView.noIntrinsicMetric, height: ceil(height))
     }
 
-    override func layout() {
-        super.layout()
-        invalidateIntrinsicContentSize()
-    }
-
     override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = frame.width != newSize.width
         super.setFrameSize(newSize)
-        invalidateIntrinsicContentSize()
+        if widthChanged { invalidateIntrinsicContentSize() }
+    }
+}
+
+/// Some providers encode a prose workflow as a TeX display. Render that
+/// narrow grammar as selectable text, leaving mathematics and code literal.
+enum AITextChain {
+    private static let expression: NSRegularExpression = {
+        let label = #"\\text\{[^{}`]*\}"#
+        let arrow = #"\\(?:longleftrightarrow|leftrightarrow|longrightarrow|rightarrow|longleftarrow|leftarrow|to)"#
+        let body = #"\s*"# + label + #"(?:\s*"# + arrow + #"\s*"# + label + #")+\s*"#
+        let pattern = #"(?s)(`+).*?\1(?!`)|\$\$"# + body + #"\$\$|\\\["# + body + #"\\\]|\\\("# + body + #"\\\)|\$"# + body + #"\$"#
+        return try! NSRegularExpression(pattern: pattern)
+    }()
+    private static let tokens = try! NSRegularExpression(pattern:
+        #"\\text\{([^{}]*)\}|\\(longleftrightarrow|leftrightarrow|longrightarrow|rightarrow|longleftarrow|leftarrow|to)"#)
+
+    static func readable(_ input: String) -> String {
+        guard input.contains(#"\text{"#) else { return input }
+        let original = input as NSString
+        let output = NSMutableString(string: input)
+        for match in expression.matches(in: input, range: NSRange(location: 0, length: original.length)).reversed() {
+            guard match.range(at: 1).location == NSNotFound else { continue }
+            let parts = tokens.matches(in: input, range: match.range).map { token -> String in
+                if token.range(at: 1).location != NSNotFound {
+                    return original.substring(with: token.range(at: 1))
+                }
+                switch original.substring(with: token.range(at: 2)) {
+                case "leftarrow", "longleftarrow": return "←"
+                case "leftrightarrow", "longleftrightarrow": return "↔"
+                default: return "→"
+                }
+            }
+            output.replaceCharacters(in: match.range, with: parts.joined(separator: " "))
+        }
+        return output as String
     }
 }
 
@@ -495,6 +500,13 @@ private struct MarkdownBlock: Identifiable {
     let id: Int
     let kind: Kind
     let text: String
+
+    init(id: Int, kind: Kind, text: String) {
+        self.id = id
+        self.kind = kind
+        if case .code = kind { self.text = text }
+        else { self.text = AITextChain.readable(text) }
+    }
 
     static func parse(_ markdown: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
@@ -604,78 +616,5 @@ private struct MarkdownBlock: Identifiable {
         let afterDigits = trimmed.dropFirst(digits.count)
         guard afterDigits.hasPrefix(". ") || afterDigits.hasPrefix(") ") else { return nil }
         return ("\(digits).", indent, String(afterDigits.dropFirst(2)))
-    }
-}
-
-@MainActor
-private final class MarkdownRevealAnimator: ObservableObject {
-    @Published private(set) var visibleText = ""
-
-    private var targetText = ""
-    private var revealTask: Task<Void, Never>?
-
-    func update(target: String, animate: Bool) {
-        targetText = target
-
-        guard animate else {
-            revealTask?.cancel()
-            revealTask = nil
-            visibleText = target
-            return
-        }
-
-        if !target.hasPrefix(visibleText) {
-            visibleText = ""
-        }
-
-        startIfNeeded()
-    }
-
-    func cancel() {
-        revealTask?.cancel()
-        revealTask = nil
-    }
-
-    private func startIfNeeded() {
-        guard revealTask == nil else { return }
-
-        revealTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-
-            while !Task.isCancelled {
-                let characters = Array(targetText)
-                let currentCount = visibleText.count
-
-                guard currentCount < characters.count else {
-                    visibleText = targetText
-                    revealTask = nil
-                    return
-                }
-
-                var nextCount = currentCount + 1
-                while nextCount < characters.count,
-                      !characters[nextCount].isWhitespace {
-                    nextCount += 1
-                }
-                if nextCount < characters.count {
-                    nextCount += 1
-                }
-
-                visibleText = String(characters.prefix(nextCount))
-
-                // Keep the reveal fast, but long enough to be perceptible on
-                // short completed answers as well as live streamed content.
-                let isBehind = characters.count - nextCount > 180
-                let delay: UInt64 = isBehind ? 9_000_000 : 28_000_000
-                do {
-                    try await Task.sleep(nanoseconds: delay)
-                } catch {
-                    revealTask = nil
-                    return
-                }
-            }
-
-            revealTask = nil
-        }
     }
 }

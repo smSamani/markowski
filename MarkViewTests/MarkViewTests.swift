@@ -63,6 +63,25 @@ final class MarkViewTests: XCTestCase {
         XCTAssertEqual(result as? [String], ["rtl", "rtl", "ltr", "rtl"])
     }
 
+    func testNamedStepChainsRenderInBothDirectionsAndKeepCodeLiteral() {
+        let persian = #"$$\text{تماس مرتبط} \leftarrow \text{پیگیری مسئول‌دار} \leftarrow \text{نوبت}$$"#
+        let english = #"$$\text{Relevant Contact} \rightarrow \text{Follow-up} \rightarrow \text{Visit}$$"#
+        XCTAssertEqual(AITextChain.readable(persian), "تماس مرتبط ← پیگیری مسئول‌دار ← نوبت")
+        XCTAssertEqual(AITextChain.readable(english), "Relevant Contact → Follow-up → Visit")
+        XCTAssertEqual(AITextChain.readable("`" + english + "`"), "`" + english + "`")
+        XCTAssertEqual(AITextChain.readable(#"$$\frac{a}{b}$$"#), #"$$\frac{a}{b}$$"#)
+        XCTAssertEqual(AITextChain.readable(english.replacingOccurrences(of: " \\rightarrow", with: "\n\\rightarrow")),
+                       "Relevant Contact → Follow-up → Visit")
+    }
+
+    @MainActor
+    func testBundledVazirIsUsedForPersianAndEnglish() {
+        for text in ["سلام", "Markowski"] {
+            XCTAssertEqual(MarkowskiTypography.font(size: 14, weight: .regular, for: text).fontName, "Vazir-Regular")
+            XCTAssertEqual(MarkowskiTypography.font(size: 18, weight: .bold, for: text).fontName, "Vazir-Bold")
+        }
+    }
+
     func testDocumentReadableContentTypes() {
         let types = MarkViewDocument.readableContentTypes
         XCTAssertTrue(types.contains(.markdownDocument))
