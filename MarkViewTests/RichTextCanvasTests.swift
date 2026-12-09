@@ -521,14 +521,16 @@ final class RichTextCanvasTests: XCTestCase {
 
         let storage = try XCTUnwrap(textView.textStorage)
         let font = try XCTUnwrap(storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
-        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        XCTAssertEqual(font.familyName, "Vazir")
+        XCTAssertNotNil(storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil))
         XCTAssertTrue(binding.wrappedValue.contains("`this`"), "Got: \(binding.wrappedValue)")
 
         textView.setSelectedRange(range)
         textView.toggleInlineStyle(.code)
         XCTAssertFalse(binding.wrappedValue.contains("`"))
         let restored = try XCTUnwrap(storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
-        XCTAssertFalse(restored.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        XCTAssertEqual(restored.familyName, "Vazir")
+        XCTAssertNil(storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil))
     }
 
     @MainActor
@@ -1705,7 +1707,8 @@ final class RichTextCanvasTests: XCTestCase {
         let codeFont = try XCTUnwrap(
             code.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
         )
-        XCTAssertTrue(codeFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        XCTAssertEqual(codeFont.familyName, "Vazir")
+        XCTAssertNotNil(code.textStorage?.attribute(.backgroundColor, at: 0, effectiveRange: nil))
 
         let mark = try XCTUnwrap(findCell(in: grid, containing: "mark"))
         XCTAssertNotNil(

@@ -444,6 +444,40 @@ final class MarkViewTests: XCTestCase {
         )
     }
 
+    /// Exercise the same native TextKit blocks and width range used by the AI inspector.
+    @MainActor
+    func testContinuousReplyResizePreservesSelectionAndReflowsText() throws {
+        let prose = String(repeating: "پاسخ آزمایشی دربارهٔ نتیجهٔ بررسی و تغییرات بعدی. ", count: 12)
+        let markdown = (1...10).map { "## بخش \($0)\n\n" + prose }.joined(separator: "\n\n")
+        let hosting = NSHostingView(rootView: MarkdownBlocksView(markdown: markdown))
+        func resize(_ width: Int) {
+            hosting.frame = NSRect(x: 0, y: 0, width: CGFloat(width), height: 4500)
+            hosting.layoutSubtreeIfNeeded()
+        }
+        func paragraph(in view: NSView) -> MessageTextView? {
+            if let text = view as? MessageTextView, text.string == prose { return text }
+            for child in view.subviews {
+                if let found = paragraph(in: child) { return found }
+            }
+            return nil
+        }
+        resize(480)
+        let text = try XCTUnwrap(paragraph(in: hosting))
+        let wideHeight = text.intrinsicContentSize.height
+        let selected = NSRange(location: 4, length: 6)
+        text.setSelectedRange(selected)
+        var times: [Double] = []
+        for width in stride(from: 476, through: 320, by: -4) {
+            let start = ProcessInfo.processInfo.systemUptime
+            resize(width)
+            times.append((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+        }
+        XCTAssertGreaterThan(text.intrinsicContentSize.height, wideHeight)
+        XCTAssertEqual(text.selectedRange(), selected)
+        XCTAssertTrue(text === paragraph(in: hosting))
+        print(String(format: "MARKOWSKI_RESIZE 40 width changes, median %.2f ms, p95 %.2f ms", times.sorted()[20], times.sorted()[37]))
+    }
+
     /// The whole bug: collapsing a selection — which is what clicking into the
     /// composer does — must not report anything, or the pinned context is lost
     /// exactly when the user goes to type their question.

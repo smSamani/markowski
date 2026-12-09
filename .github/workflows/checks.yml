@@ -38,7 +38,11 @@ jobs:
                   print(f"::error::{failure.get('testIdentifierString', '')} {message}")
           log = temp / "xcode-test.log"
           if log.exists():
-              errors = [line for line in log.read_text(errors="replace").splitlines() if "error:" in line.lower()]
+              lines = log.read_text(errors="replace").splitlines()
+              for metric in lines:
+                  if metric.startswith("MARKOWSKI_RESIZE "):
+                      print("::notice::" + metric)
+              errors = [line for line in lines if "error:" in line.lower()]
               for error in dict.fromkeys(errors):
                   print("::error::" + error)
           PYTHON

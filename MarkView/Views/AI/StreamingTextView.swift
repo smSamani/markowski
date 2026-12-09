@@ -32,14 +32,19 @@ enum MarkowskiTypography {
 
     static func font(size: CGFloat, weight: NSFont.Weight = .regular, for _: String = "") -> NSFont {
         registerFontsIfNeeded()
-        let face = weight >= .semibold ? "Vazir-Bold" : weight >= .medium ? "Vazir-Medium" : "Vazir-Regular"
-        return NSFont(name: face, size: size) ?? .systemFont(ofSize: size, weight: weight)
+        return NSFont(name: face(for: weight), size: size) ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    static func face(for weight: NSFont.Weight) -> String {
+        if weight >= .semibold { return "Vazir-Bold" }
+        if weight >= .medium { return "Vazir-Medium" }
+        return "Vazir-Regular"
     }
 }
 
 extension Font {
     static func vazir(size: CGFloat, weight: NSFont.Weight = .regular) -> Font {
-        Font.custom(MarkowskiTypography.font(size: size, weight: weight).fontName, fixedSize: size)
+        Font.custom(MarkowskiTypography.face(for: weight), fixedSize: size)
     }
 }
 
