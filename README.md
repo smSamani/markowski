@@ -4,21 +4,18 @@
 
 # Markowski
 
-### Markdown that feels like a document.
-
-**A native macOS workspace for reading, editing, and improving Markdown—with your preferred AI provider beside the document.**
-
-[![Download Markowski Beta](https://img.shields.io/badge/Download-Markowski%20Beta-bb4b0b?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/smSamani/markowski-site/releases/download/v1.0.0-beta.1/Markowski-1.0.0-beta.1.dmg)
-&nbsp;
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-1f1f1f?style=for-the-badge&logo=apple&logoColor=white)](#requirements)
-&nbsp;
-[![Windows](https://img.shields.io/badge/Windows-Coming%20Soon-e7e2dc?style=for-the-badge&logo=windows&logoColor=555)](#windows)
-
-<sub>Free public beta · Native SwiftUI · Local Markdown files · Bring your own AI key</sub>
+A native macOS workspace for reading and editing Markdown with an AI assistant alongside the document.
 
 </div>
 
----
+## ✨ What’s New in 1.0
+
+- 📖 **Read in Persian and English.** Preview uses Vazir for document text, follows the direction of each passage, and keeps block controls within reach when the sidebars are open.
+- 📝 **Review AI edits one block at a time.** Select a passage, ask for a change and choose which edits to apply. If you keep typing while the assistant works, Markowski merges independent edits and flags conflicts.
+- 🔍 **Zoom the active document.** Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out and **⌘0** for actual size in Preview, Editor or Source. Find the other shortcuts under **Help → Keyboard Shortcuts**.
+- 📦 **Update in place.** Open **Markowski → Check for Updates…** to download and verify the latest stable installer. macOS Installer updates your copy in Applications.
+
+**[⬇️ Download Markowski for macOS](https://github.com/smSamani/markowski/releases/latest/download/Markowski-Update.pkg)** · [1.0 release notes](https://github.com/smSamani/markowski/releases/tag/v1.0.0) · [Product site](https://smsamani.github.io/markowski-site/)
 
 <div align="center">
 <img src="website/assets/screens/workspace.png" width="1000" alt="Markowski workspace with visual formatting, document preview, and AI assistant" />
@@ -72,7 +69,7 @@ Per-model controls include usage counters, editable token limits, manual or dail
 - Visual headings, lists, task lists, blockquotes, links, images, and tables
 - Syntax-highlighted code blocks
 - Mermaid diagrams rendered locally
-- Persian typography with IRANSansX and resilient mixed RTL/LTR layout
+- Persian typography with Vazir and resilient mixed RTL/LTR layout
 - Editable source mode with a stable colour system
 - PDF, Word, spreadsheet, image, and code attachments for supported models
 - Searchable model selector and provider-specific model controls
@@ -80,12 +77,11 @@ Per-model controls include usage counters, editable token limits, manual or dail
 
 ## Install
 
-1. [Download **Markowski 1.0 Beta**](https://github.com/smSamani/markowski-site/releases/download/v1.0.0-beta.1/Markowski-1.0.0-beta.1.dmg).
-2. Open the DMG.
-3. Drag **Markowski** onto the **Applications** folder.
-4. On first launch, right-click Markowski and choose **Open**.
+1. Download **Markowski-Update.pkg** using the button above.
+2. Open the package and follow macOS Installer. The same package handles a first install and an upgrade.
+3. Open **Markowski** from Applications.
 
-The beta is ad-hoc signed but not yet notarized by Apple, so macOS may request confirmation on first launch.
+The app uses an ad-hoc signature. This release has no Apple notarization, so macOS may display a security prompt.
 
 ### Requirements
 
@@ -104,22 +100,3 @@ xcodebuild -project MarkView.xcodeproj -scheme MarkView -configuration Release b
 ## Windows
 
 The Windows edition is in development and will be released later. **Coming soon.**
-
----
-
-<div align="center">
-
-### Keep the Markdown. Lose the friction.
-
-**[Download Markowski Beta](https://github.com/smSamani/markowski-site/releases/download/v1.0.0-beta.1/Markowski-1.0.0-beta.1.dmg)** · [Visit the product site](https://smsamani.github.io/markowski-site/)
-
-</div>
-
-
-### Zoom and keyboard shortcuts
-
-Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out, and **⌘0** for actual size in Preview, Editor, or Source. Each document window keeps its own zoom. **Help → Keyboard Shortcuts** (⌥⌘/) lists the document, editor and chat shortcuts.
-
-### Updating preview builds
-
-Open **Markowski → Check for Updates…** to check the latest successful preview build. macOS Installer updates the copy in Applications. For the first upgrade, open the **Markowski-Update.pkg** asset from the newest **Markowski Preview** on the [releases page](https://github.com/smSamani/markowski/releases). Subsequent builds can download and verify the installer inside the app. Reopen Markowski from Applications after Installer finishes. GitHub may require sign-in for Actions artifacts.

@@ -15,6 +15,8 @@ MarkView is the source/project name for a document-based macOS app
 preview side by side, and lets an AI assistant propose edits to the open
 document.
 
+Version 1.0 ships as a universal macOS installer. **Check for Updates** reads the latest stable GitHub release and verifies its package digest before opening Installer.
+
 # Stack
 
 - **SwiftUI** app, entry point [MarkViewApp](/components/markview-document.md)

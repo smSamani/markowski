@@ -17,7 +17,7 @@
 		3CA41A157278486CB0995DEA /* RendererWebView.swift in source */ = {isa = PBXBuildFile; fileRef = 28E24B582FED41209DF433ED /* RendererWebView.swift */; };
 		9CEF19E143324BFD83155CEB /* InspectorView.swift in source */ = {isa = PBXBuildFile; fileRef = E4F4B38E4AD84062BF0C7BE3 /* InspectorView.swift */; };
 		DCAB01F5C19746E5B4D00895 /* AppCommands.swift in source */ = {isa = PBXBuildFile; fileRef = 617A30D0020F4B2DB2E557F9 /* AppCommands.swift */; };
-		931F35B36B894482AE84B163 /* PreviewUpdates.swift in source */ = {isa = PBXBuildFile; fileRef = 28C60B2BD1014CA6906EAAD9 /* PreviewUpdates.swift */; };
+		931F35B36B894482AE84B163 /* SoftwareUpdates.swift in source */ = {isa = PBXBuildFile; fileRef = 28C60B2BD1014CA6906EAAD9 /* SoftwareUpdates.swift */; };
 		F5935C28F5BE4AE8A97A29CA /* renderer.html in resource */ = {isa = PBXBuildFile; fileRef = 21B28742F6674DD7AC8B5657 /* renderer.html */; };
 		FA9342A0015F4E28A71D9479 /* renderer.css in resource */ = {isa = PBXBuildFile; fileRef = 533C69D102CB4F808DAF97A0 /* renderer.css */; };
 		F354A5875FB34B65B3DB462D /* marked.min.js in resource */ = {isa = PBXBuildFile; fileRef = A887F295C0CC4670AFB3FC6C /* marked.min.js */; };
@@ -98,7 +98,7 @@
 		28E24B582FED41209DF433ED /* RendererWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RendererWebView.swift"; sourceTree = "<group>"; };
 		E4F4B38E4AD84062BF0C7BE3 /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InspectorView.swift"; sourceTree = "<group>"; };
 		617A30D0020F4B2DB2E557F9 /* AppCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppCommands.swift"; sourceTree = "<group>"; };
-		28C60B2BD1014CA6906EAAD9 /* PreviewUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PreviewUpdates.swift"; sourceTree = "<group>"; };
+		28C60B2BD1014CA6906EAAD9 /* SoftwareUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SoftwareUpdates.swift"; sourceTree = "<group>"; };
 		21B28742F6674DD7AC8B5657 /* renderer.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = "renderer.html"; sourceTree = "<group>"; };
 		533C69D102CB4F808DAF97A0 /* renderer.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "renderer.css"; sourceTree = "<group>"; };
 		A887F295C0CC4670AFB3FC6C /* marked.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "marked.min.js"; sourceTree = "<group>"; };
@@ -251,7 +251,7 @@
 			isa = PBXGroup;
 			children = (
 				617A30D0020F4B2DB2E557F9 /* AppCommands.swift */,
-				28C60B2BD1014CA6906EAAD9 /* PreviewUpdates.swift */,
+				28C60B2BD1014CA6906EAAD9 /* SoftwareUpdates.swift */,
 			);
 			path = Commands;
 			sourceTree = "<group>";
@@ -406,7 +406,7 @@
 				3CA41A157278486CB0995DEA /* RendererWebView.swift in Sources */,
 				9CEF19E143324BFD83155CEB /* InspectorView.swift in Sources */,
 				DCAB01F5C19746E5B4D00895 /* AppCommands.swift in Sources */,
-				931F35B36B894482AE84B163 /* PreviewUpdates.swift in Sources */,
+				931F35B36B894482AE84B163 /* SoftwareUpdates.swift in Sources */,
 				B10000000000000000000001 /* KeychainService.swift in Sources */,
 				B10000000000000000000002 /* AIModels.swift in Sources */,
 				B40000000000000000000001 /* AITokenUsage.swift in Sources */,
@@ -576,7 +576,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.markview.app;
 				PRODUCT_MODULE_NAME = MarkView;
 				PRODUCT_NAME = Markowski;
@@ -599,7 +599,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.markview.app;
 				PRODUCT_MODULE_NAME = MarkView;
 				PRODUCT_NAME = Markowski;

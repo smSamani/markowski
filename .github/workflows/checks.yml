@@ -62,6 +62,10 @@ jobs:
         shell: bash
         run: |
           app="$RUNNER_TEMP/MarkowskiRelease/Build/Products/Release/Markowski.app"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
           binary="$app/Contents/MacOS/Markowski"
           echo "::notice::$(lipo -info "$binary")"
           lipo "$binary" -verify_arch arm64 x86_64
@@ -128,3 +132,32 @@ jobs:
           expected="sha256:$(sha256sum package/Markowski-Update.pkg | cut -d ' ' -f 1)"
           published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name == "Markowski-Update.pkg") | .digest')
           test "$published" = "$expected"
+  publish-stable:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    needs: [core, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Markowski-Update
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: Markowski-macOS
+          path: release
+      - name: Publish the tested macOS release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "$GITHUB_REF_NAME" release/Markowski-Update.pkg release/Markowski.dmg \
+            --verify-tag --latest --title "Markowski ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+          for file in release/*; do
+            digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              --jq ".assets[] | select(.name == \"${file##*/}\") | .digest")
+            test "$digest" = "sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+          done

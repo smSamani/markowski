@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Released Markowski 1.0 with a stable GitHub Releases update channel and a universal macOS installer.
+
 * Added window-scoped zoom, a keyboard shortcut reference and a preview update check with a versioned macOS Installer package.
 
 * Bundled Vazir for document and inspector typography, displayed named-step TeX chains as selectable text, kept block actions inside the preview margin, and isolated live resizing from preference writes and transcript formatting.

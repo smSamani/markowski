@@ -22,14 +22,29 @@ final class MarkViewTests: XCTestCase {
         }
     }
 
-    func testPreviewUpdateValidatesRepositoryBuildAndDigest() {
-        let url = URL(string: "https://github.com/smSamani/markowski/releases/download/markowski-preview-15/Markowski-Update.pkg")!
+    func testStableUpdateValidatesRepositoryVersionAndDigest() {
+        let url = URL(string: "https://github.com/smSamani/markowski/releases/download/v1.1.0/Markowski-Update.pkg")!
         let digest = "sha256:" + String(repeating: "a", count: 64)
-        let asset = PreviewUpdates.Package(name: "Markowski-Update.pkg", browser_download_url: url, digest: digest)
-        XCTAssertTrue(PreviewUpdates.isOfficial(asset, build: 15))
-        XCTAssertFalse(PreviewUpdates.isOfficial(asset, build: 14))
-        XCTAssertFalse(PreviewUpdates.isOfficial(.init(name: asset.name, browser_download_url: url, digest: nil), build: 15))
-        XCTAssertFalse(PreviewUpdates.isOfficial(.init(name: asset.name, browser_download_url: URL(string: "https://example.org/file.pkg")!, digest: digest), build: 15))
+        let asset = SoftwareUpdates.Package(name: "Markowski-Update.pkg", browser_download_url: url, digest: digest)
+        XCTAssertTrue(SoftwareUpdates.isOfficial(asset, tag: "v1.1.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(asset, tag: "v1.0.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(.init(name: asset.name, browser_download_url: url, digest: nil), tag: "v1.1.0"))
+        XCTAssertFalse(SoftwareUpdates.isOfficial(.init(name: asset.name, browser_download_url: URL(string: "https://example.org/file.pkg")!, digest: digest), tag: "v1.1.0"))
+    }
+
+    func testOnlyNewerStableReleasesOfferTheirInstaller() throws {
+        let tag = "v1.10.0"
+        let asset = SoftwareUpdates.Package(name: "Markowski-Update.pkg",
+            browser_download_url: URL(string: "\(SoftwareUpdates.repository)/releases/download/\(tag)/Markowski-Update.pkg")!,
+            digest: "sha256:" + String(repeating: "c", count: 64))
+        let release = SoftwareUpdates.Release(tag_name: tag, draft: false, prerelease: false, assets: [asset])
+        guard case .download(let offered, _) = try release.offer(installedVersion: "1.9.0") else { return XCTFail("Upgrade missing") }
+        XCTAssertEqual(offered, tag)
+        for installed in ["1.10.0", "2.0.0"] {
+            guard case .current = try release.offer(installedVersion: installed) else { return XCTFail("Unexpected update") }
+        }
+        XCTAssertThrowsError(try SoftwareUpdates.Release(tag_name: tag, draft: false, prerelease: true, assets: [asset]).offer(installedVersion: "1.0.0"))
+        XCTAssertFalse(SoftwareUpdates.isStableTag("v1.10.0-beta.1"))
     }
 
     func testPerModelPolicyCapabilities() {

@@ -24,7 +24,7 @@ struct MarkViewApp: App {
         .commands { UtilityCommands() }
 
         Window("Software Update", id: "software-update") {
-            PreviewUpdatesView()
+            SoftwareUpdatesView()
         }
         .windowResizability(.contentSize)
         .commandsRemoved()
