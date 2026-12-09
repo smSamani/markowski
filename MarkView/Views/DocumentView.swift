@@ -404,6 +404,7 @@ struct DocumentView: View {
                                 summary: proposal.summary,
                                 originalText: proposal.originalDocument ?? document.text,
                                 proposedText: proposal.updatedDocument,
+                                canApply: proposal.canApply,
                                 onAccept: {
                                     applyProposal(proposal)
                                 },
@@ -718,7 +719,7 @@ struct DocumentView: View {
     }
 
     private func applyProposal(_ proposal: AIEditProposal) {
-        guard canChangeDocument(for: proposal) else { return }
+        guard proposal.canApply, canChangeDocument(for: proposal) else { return }
         let before = document.text
         switch proposal.textToApply(onto: before) {
         case .merged(let merged):

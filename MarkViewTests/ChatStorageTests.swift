@@ -401,6 +401,8 @@ final class AIRepairLifecycleTests: XCTestCase {
     private final class ScriptedProvider: AIProvider {
         let providerType: AIProviderType = .mock
         let responses: [String]
+        private(set) var contexts: [String] = []
+        private(set) var histories: [[String]] = []
         private(set) var outputLimits: [Int?] = []
 
         init(_ responses: [String]) { self.responses = responses }
@@ -411,6 +413,8 @@ final class AIRepairLifecycleTests: XCTestCase {
                             documentType: String, history: [AIMessage], images: [AIImageAttachment],
                             blockListing: String?, model: AIModel, apiKey: String,
                             maxOutputTokens: Int?, reasoningEffort: AIReasoningEffort?) -> AsyncThrowingStream<AIStreamEvent, Error> {
+            contexts.append([prompt, documentText, selectedText ?? "", blockListing ?? ""].joined(separator: "\n"))
+            histories.append(history.map(\.content))
             let index = outputLimits.count
             outputLimits.append(maxOutputTokens)
             return AsyncThrowingStream { stream in
@@ -429,7 +433,8 @@ final class AIRepairLifecycleTests: XCTestCase {
     private let invalid = #"{"type":"document_operations","operations":[{"op":"deleteBlock","block":"b999"}]}"#
     private let valid = #"{"type":"document_operations","operations":[{"op":"replaceBlock","block":"b1","markdown":"Edited"}]}"#
 
-    private func runTurn(responses: [String], limit: Int,
+    private func runTurn(responses: [String], limit: Int, document: String = "Draft",
+                         selection: String? = nil, selectionOnly: Bool = false,
                          check: (AIService, ScriptedProvider, AIModel) -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -447,8 +452,9 @@ final class AIRepairLifecycleTests: XCTestCase {
         var policy = store.policy(for: model)
         policy.tokenLimit = limit
         store.updatePolicy(policy)
-        let task = try XCTUnwrap(service.sendMessage(prompt: "Edit", documentText: "Draft",
-            selectedText: nil, documentType: "md", fileURL: nil))
+        if selectionOnly { service.conversation = [AIMessage(sender: .user, content: "private-history")] }
+        let task = try XCTUnwrap(service.sendMessage(prompt: "Edit", documentText: document,
+            selectedText: selection, documentType: "md", fileURL: nil, selectionOnly: selectionOnly))
         await task.value
         check(service, provider, model)
     }
@@ -478,5 +484,34 @@ final class AIRepairLifecycleTests: XCTestCase {
             XCTAssertNil(service.activeProposal)
             guard case .failed = service.currentState else { return XCTFail("Expected validation error") }
         }
+    }
+}
+
+extension AIRepairLifecycleTests {
+    func testSelectionOnlyRepairKeepsFullDocumentAndHistoryLocal() async throws {
+        let original = "private-prefix\n\nمتن نمونه\n\nprivate-suffix"
+        try await runTurn(responses: [invalid, valid], limit: 2_000, document: original,
+                          selection: "متن نمونه", selectionOnly: true) { service, provider, _ in
+            XCTAssertEqual(provider.contexts.count, 2)
+            XCTAssertEqual(provider.histories.first, [])
+            for context in provider.contexts {
+                XCTAssertTrue(context.contains("متن نمونه"))
+                XCTAssertFalse(context.contains("private-"))
+            }
+            XCTAssertFalse(provider.histories.flatMap { $0 }.contains { $0.contains("private-") })
+            XCTAssertEqual(service.activeProposal?.updatedDocument, "private-prefix\n\nEdited\n\nprivate-suffix")
+        }
+    }
+
+    func testSelectionOnlyRefusesMissingOrAmbiguousPassageBeforeSending() {
+        let provider = ScriptedProvider([])
+        let service = AIService(providers: [.mock: provider], credential: { _ in "" })
+        for selection in [nil, "", "a", "old text"] as [String?] {
+            XCTAssertNil(service.sendMessage(prompt: "Edit", documentText: "aaa", selectedText: selection,
+                                              documentType: "md", fileURL: nil, selectionOnly: true))
+            guard case .failed = service.currentState else { return XCTFail("Expected a selection error") }
+        }
+        XCTAssertTrue(service.conversation.isEmpty)
+        XCTAssertTrue(provider.outputLimits.isEmpty)
     }
 }

@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+* Added selection-only requests, source-preserving block edits and independent block review. Moved request preparation and Source diff calculation off the main actor.
+
 * Integrated the two AI reviews: three-way apply/revert, ordered insertions and row addressing, one budgeted repair, safer data delimiters and Anthropic cache/usage handling. Added repeatable core checks and a shared native test scheme.
 
 * Reviewed the agentic edit workflow. Updated the AI, document safety, Keychain, renderer, and sidebar concepts for scoped edits, request cancellation, conflict handling, and credential migration.

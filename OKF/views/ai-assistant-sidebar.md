@@ -116,3 +116,5 @@ The inspector is rendered as its own rounded pane beside the document pane, with
 Pinned document context is an intrinsic-height card that shows up to six lines
 of the real selection and retains remove and jump-to-source actions. Applied
 proposal cards offer Revert for the latest applied proposal with an original snapshot. Apply and Revert route through DocumentView’s shared live/disk checks. Discard acts on the selected proposal.
+
+A pinned document passage exposes **Send selection only**. With this option enabled the composer requires a current passage and asks the user to remove attachments. Pending proposals show checkboxes for independent block replacements. The Source review and Apply use the selected subset. Source computes the line diff off the main actor and creates rows as they enter view.

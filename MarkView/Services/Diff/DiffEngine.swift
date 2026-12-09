@@ -95,21 +95,13 @@ struct DiffEngine {
     }
 
     static func firstChangedLine(original: String, modified: String) -> Int {
-        let summary = computeDiff(original: original, modified: modified)
-        var originalLine = 1
-
-        for line in summary.lines {
-            switch line.type {
-            case .same:
-                originalLine += 1
-            case .removed:
-                return originalLine
-            case .added:
-                return originalLine
-            }
+        var left = original.utf8.split(separator: 10, omittingEmptySubsequences: false).makeIterator()
+        var right = modified.utf8.split(separator: 10, omittingEmptySubsequences: false).makeIterator()
+        var line = 1
+        while let source = left.next(), let proposed = right.next(), source.elementsEqual(proposed) {
+            line += 1
         }
-
-        return max(1, originalLine)
+        return line
     }
 
     private static func lcsMatrix(_ a: [String], _ b: [String]) -> [[Int]] {

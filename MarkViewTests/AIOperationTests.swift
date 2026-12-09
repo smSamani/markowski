@@ -535,3 +535,52 @@ final class AIOperationTests: XCTestCase {
         XCTAssertEqual(ThreeWayMerge.merge(base: "a\nb", ours: "a\nb\nc", theirs: "z\nb"), .merged("z\nb\nc"))
     }
 }
+
+extension AIOperationTests {
+    func testSelectingIndependentBlocksPreservesExactSourceAndRoundTrips() throws {
+        let source = "  ## عنوان ##\r\n\r\n\r\nFirst\r\n\r\n~~~swift\r\nx()\r\n~~~\r\n\r\nLast"
+        let snapshot = AIMarkdownSnapshot(source)
+        let document = snapshot.document
+        let updated = try document.applying([
+            .replaceInline(block: document.blocks[1].id, content: .init(plain: "One")),
+            .replaceInline(block: document.blocks[3].id, content: .init(plain: "Two"))
+        ])
+        let result = snapshot.render(updated)
+        let one = source.replacingOccurrences(of: "First", with: "One")
+        XCTAssertEqual(Data(result.text.utf8), Data(one.replacingOccurrences(of: "Last", with: "Two").utf8))
+        var proposal = AIEditProposal(summary: "Edit", updatedDocument: result.text,
+                                      originalDocument: source, originalHash: "base")
+        proposal.blockChanges = try XCTUnwrap(result.edits)
+        proposal.includeBlock(at: 1, included: false)
+        XCTAssertEqual(proposal.updatedDocument, one)
+        proposal = try JSONDecoder().decode(AIEditProposal.self, from: JSONEncoder().encode(proposal))
+        XCTAssertEqual(proposal.textToApply(onto: one + "!"), .merged(one + "!"))
+        proposal.includeBlock(at: 0, included: false)
+        XCTAssertFalse(proposal.canApply)
+        XCTAssertEqual(proposal.updatedDocument, source)
+        proposal.includeBlock(at: 1, included: true)
+        XCTAssertEqual(proposal.updatedDocument, source.replacingOccurrences(of: "Last", with: "Two"))
+    }
+
+    func testConvertingAdjacentHeadingsPreservesBOMAndParagraphBoundary() throws {
+        let snapshot = AIMarkdownSnapshot("\u{feff}# One\r\n# Two")
+        let updated = try snapshot.document.applying(snapshot.document.blocks.map {
+            .convertToParagraph(block: $0.id)
+        })
+        let result = snapshot.render(updated)
+        XCTAssertEqual(result.text, "\u{feff}One\r\n\r\nTwo")
+        XCTAssertNil(result.edits)
+    }
+
+    func testStructuralChangePreservesUntouchedBodiesAndGroupsOperations() throws {
+        let snapshot = AIMarkdownSnapshot("\n# Original ###\n\n\n***\n\nDrop\n")
+        let base = snapshot.document
+        let added = RichBlock(content: .paragraph(.init(plain: "New")))
+        let result = snapshot.render(try base.applying([
+            .deleteBlock(base.blocks[2].id),
+            .insertBlock(added, after: base.blocks[1].id)
+        ]))
+        XCTAssertEqual(result.text, "\n# Original ###\n\n\n***\n\nNew\n")
+        XCTAssertNil(result.edits)
+    }
+}

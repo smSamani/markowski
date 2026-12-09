@@ -164,6 +164,7 @@ struct AIAssistantSidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     @State private var inputPrompt = ""
+    @State private var selectionOnly = false
     @State private var lastPrompt = ""
     @State private var pinnedContext: PromptContext?
     @State private var composerFocusToken: UUID?
@@ -260,6 +261,11 @@ struct AIAssistantSidebar: View {
                     : nil,
                 onClose: { previewingDocument = nil }
             )
+        }
+        .onChange(of: selectionOnly) { _, _ in lastPrompt = "" }
+        .onChange(of: aiService.currentSessionID) { _, _ in
+            lastPrompt = ""
+            pinnedContext = nil
         }
         .onChange(of: externalSelectedText) { _, newValue in
             pinContext(from: newValue, source: .document)
@@ -947,6 +953,7 @@ struct AIAssistantSidebar: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             Button("Apply") { onApplyProposal(proposal) }
+                .disabled(!proposal.canApply)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
@@ -994,6 +1001,18 @@ struct AIAssistantSidebar: View {
             if let context = pinnedContext {
                 promptContextView(context)
                     .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 4)))
+            }
+
+            if pinnedContext?.source == .document || selectionOnly {
+                Toggle("Send selection only", isOn: $selectionOnly)
+                    .toggleStyle(.checkbox)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("Send your prompt and the selected passage. Earlier messages and attachments are excluded.")
+                if selectionOnly && (pinnedContext?.source != .document || !attachments.isEmpty) {
+                    Text("Select a passage in the document and remove attachments to send.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             VStack(spacing: 0) {
@@ -1198,7 +1217,7 @@ struct AIAssistantSidebar: View {
     private var canSubmitPrompt: Bool {
         // A half-decoded image would be sent as nothing, so hold the send
         // button until every attachment has resolved.
-        guard !isPreparingAttachment else { return false }
+        guard !isPreparingAttachment, !selectionOnly || (pinnedContext?.source == .document && attachments.isEmpty) else { return false }
         let hasSendableAttachment = attachments.contains { attachment in
             switch attachment {
             case .image, .pastedText, .textFile, .document: return true
@@ -1509,7 +1528,6 @@ struct AIAssistantSidebar: View {
             }
 
             if proposal.status == .pending {
-                let diff = DiffEngine.computeDiff(original: proposal.originalDocument ?? documentText, modified: proposal.updatedDocument)
                 Text(proposal.summary)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
@@ -1517,7 +1535,16 @@ struct AIAssistantSidebar: View {
 
                 // A scoped edit can say what it touches before showing a
                 // single character of diff.
-                if !proposal.changes.isEmpty {
+                if let edits = proposal.blockChanges {
+                    ForEach(edits.indices, id: \.self) { index in
+                        Toggle(edits[index].label, isOn: Binding(
+                            get: { edits[index].included },
+                            set: { aiService.includeBlock(at: index, included: $0, in: proposal) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(.callout)
+                    }
+                } else if !proposal.changes.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(proposal.changes.prefix(5).enumerated()), id: \.offset) { _, change in
                             HStack(alignment: .top, spacing: 5) {
@@ -1543,10 +1570,6 @@ struct AIAssistantSidebar: View {
                 }
 
                 HStack(spacing: 10) {
-                    Text("+\(diff.additions)")
-                        .foregroundStyle(.green)
-                    Text("−\(diff.deletions)")
-                        .foregroundStyle(.red)
                     Spacer()
                     Button("Review Changes") { onReviewEdit?(proposal) }
                         .buttonStyle(.bordered)
@@ -1555,6 +1578,7 @@ struct AIAssistantSidebar: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     Button("Apply") { onApplyProposal(proposal) }
+                        .disabled(!proposal.canApply)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                 }
@@ -1663,8 +1687,9 @@ struct AIAssistantSidebar: View {
         using context: PromptContext? = nil,
         images: [AIImageAttachment] = []
     ) {
-        lastPrompt = prompt
         let effectiveContext = context ?? pinnedContext
+        guard !selectionOnly || (effectiveContext?.source == .document && images.isEmpty && attachments.isEmpty) else { return }
+        lastPrompt = prompt
 
         // Only a *document* selection may be handed over as `selectedText`:
         // that parameter tells the model to confine its edit to that passage,
@@ -1696,7 +1721,8 @@ struct AIAssistantSidebar: View {
             selectedText: documentSelection,
             documentType: fileExtension,
             fileURL: fileURL,
-            images: images
+            images: images,
+            selectionOnly: selectionOnly
         )
     }
 

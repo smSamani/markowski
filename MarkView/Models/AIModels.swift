@@ -231,7 +231,7 @@ enum MessageSender: Codable {
 struct AIEditProposal: Identifiable, Codable, Equatable {
     let id: UUID
     let summary: String
-    let updatedDocument: String
+    private(set) var updatedDocument: String
     let originalDocument: String?
     let originalHash: String
     struct AppliedChange: Codable, Equatable {
@@ -247,6 +247,35 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
     /// arrived as scoped operations rather than a whole rewritten document, so
     /// the review can say *what* is changing before showing any diff.
     var changes: [String]
+
+    struct BlockChange: Codable, Equatable {
+        let range: Range<Int>
+        let replacement: String
+        let label: String
+        var included = true
+    }
+
+    var blockChanges: [BlockChange]?
+    var canApply: Bool { blockChanges?.contains(where: \.included) ?? true }
+
+    mutating func includeBlock(at index: Int, included: Bool) {
+        guard status == .pending, var edits = blockChanges, edits.indices.contains(index),
+              let originalDocument else { return }
+        edits[index].included = included
+        let source = Data(originalDocument.utf8)
+        var result = Data()
+        result.reserveCapacity(source.count)
+        var cursor = 0
+        for edit in edits where edit.included {
+            guard edit.range.lowerBound >= cursor, edit.range.upperBound <= source.count else { return }
+            result.append(source[cursor..<edit.range.lowerBound])
+            result.append(contentsOf: edit.replacement.utf8)
+            cursor = edit.range.upperBound
+        }
+        result.append(source[cursor...])
+        updatedDocument = String(decoding: result, as: UTF8.self)
+        blockChanges = edits
+    }
 
     enum EditStatus: String, Codable {
         case pending
@@ -276,7 +305,7 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, summary, updatedDocument, originalDocument, originalHash, sourceDocumentID, appliedChange, status, changes
+        case id, summary, updatedDocument, originalDocument, originalHash, sourceDocumentID, appliedChange, status, changes, blockChanges
     }
 
     init(from decoder: Decoder) throws {
@@ -289,6 +318,7 @@ struct AIEditProposal: Identifiable, Codable, Equatable {
         sourceDocumentID = try container.decodeIfPresent(String.self, forKey: .sourceDocumentID)
         originalHash = try container.decode(String.self, forKey: .originalHash)
         status = try container.decode(EditStatus.self, forKey: .status)
+        blockChanges = try container.decodeIfPresent([BlockChange].self, forKey: .blockChanges)
         changes = try container.decodeIfPresent([String].self, forKey: .changes) ?? []
     }
 }

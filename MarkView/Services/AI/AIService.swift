@@ -328,7 +328,8 @@ final class AIService: ObservableObject {
         selectedText: String?,
         documentType: String,
         fileURL: URL?,
-        images: [AIImageAttachment] = []
+        images: [AIImageAttachment] = [],
+        selectionOnly: Bool = false
     ) -> Task<Void, Never>? {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         // An image on its own is a complete request — "what is this?" is
@@ -337,12 +338,31 @@ final class AIService: ObservableObject {
 
         invalidateRequest()
         let generation = requestGeneration
+        let transmittedText: String
+        let selectedRange: Range<Int>?
+        if selectionOnly {
+            guard images.isEmpty, let selectedText, !selectedText.isEmpty else {
+                currentState = .failed("Select a document passage and remove attachments to send only the selection.")
+                return nil
+            }
+            let bytes = Data(documentText.utf8)
+            let needle = Data(selectedText.utf8)
+            guard let range = bytes.range(of: needle), range == bytes.range(of: needle, options: .backwards) else {
+                currentState = .failed(AIOperationError.selectionNotUnique.localizedDescription)
+                return nil
+            }
+            selectedRange = range
+            transmittedText = selectedText
+        } else {
+            selectedRange = nil
+            transmittedText = documentText
+        }
         conversation.append(AIMessage(sender: .user, content: trimmedPrompt, attachments: images))
 
         // Literal location questions are deterministic local work. Resolve
         // them from the in-memory document index before sending a whole file
         // to a provider. An attached image always needs the model.
-        if images.isEmpty, let reference = localReference(for: trimmedPrompt, in: documentText) {
+        if !selectionOnly, images.isEmpty, let reference = localReference(for: trimmedPrompt, in: documentText) {
             let answer = "It appears under **\(reference.title)**."
             conversation.append(AIMessage(
                 sender: .assistant,
@@ -376,10 +396,10 @@ final class AIService: ObservableObject {
         }
         let requestProvider = provider(for: providerType)
 
-        let history = Array(conversation.dropLast())
+        let history = selectionOnly ? [] : Array(conversation.dropLast())
         let estimatedInput = AITokenEstimator.inputTokens(
             prompt: trimmedPrompt,
-            documentText: documentText,
+            documentText: transmittedText,
             selectedText: selectedText,
             history: history,
             images: images
@@ -393,13 +413,7 @@ final class AIService: ObservableObject {
             return nil
         }
         let maxOutputTokens = remainingTokens.map { max(1, $0 - estimatedInput) }
-        let originalHash = DocumentSafetyService.computeHash(text: documentText)
         let sourceDocumentID = documentID(for: fileURL)
-
-        // The assistant addresses blocks by handle, so it needs to see them.
-        let baseDocument = MarkdownDocumentParser.parse(documentText)
-        let handles = AIBlockHandles(document: baseDocument)
-        let blockListing = AIDocumentOperations.promptListing(for: baseDocument, handles: handles)
         // Images with no question still need *a* question: an empty text part
         // is rejected by OpenAI, and asking nothing gets an unhelpful answer.
         let outgoingPrompt = trimmedPrompt.isEmpty
@@ -407,27 +421,35 @@ final class AIService: ObservableObject {
             : trimmedPrompt
         currentState = .preparing
 
-        let request = PendingRequest(
-            provider: requestProvider,
-            model: model,
-            apiKey: key,
-            prompt: outgoingPrompt,
-            documentText: documentText,
-            selectedText: selectedText,
-            documentType: documentType,
-            history: history,
-            images: images,
-            blockListing: blockListing,
-            maxOutputTokens: maxOutputTokens,
-            estimatedInput: estimatedInput,
-            originalHash: originalHash,
-            sourceDocumentID: sourceDocumentID,
-            baseDocument: baseDocument,
-            handles: handles,
-            repairAttempt: 0
-        )
         activeTask = Task { [weak self] in
-            guard let self else { return }
+            let (snapshot, handles, listing, hash) = await Task.detached(priority: .userInitiated) {
+                let snapshot = AIMarkdownSnapshot(transmittedText)
+                let handles = AIBlockHandles(document: snapshot.document)
+                let listing = AIDocumentOperations.promptListing(for: snapshot.document, handles: handles)
+                return (snapshot, handles, listing, DocumentSafetyService.computeHash(text: documentText))
+            }.value
+            guard let self, !Task.isCancelled, self.requestGeneration == generation else { return }
+            let request = PendingRequest(
+                provider: requestProvider,
+                model: model,
+                apiKey: key,
+                prompt: outgoingPrompt,
+                documentText: transmittedText,
+                selectedText: selectedText,
+                documentType: documentType,
+                history: history,
+                images: images,
+                blockListing: listing,
+                maxOutputTokens: maxOutputTokens,
+                estimatedInput: estimatedInput,
+                originalHash: hash,
+                sourceDocumentID: sourceDocumentID,
+                snapshot: snapshot,
+                originalDocument: documentText,
+                selectedRange: selectedRange,
+                handles: handles,
+                repairAttempt: 0
+            )
             await self.run(request, generation: generation)
         }
         return activeTask
@@ -449,7 +471,9 @@ final class AIService: ObservableObject {
         let estimatedInput: Int
         let originalHash: String
         let sourceDocumentID: String
-        let baseDocument: RichDocument
+        let snapshot: AIMarkdownSnapshot
+        let originalDocument: String
+        let selectedRange: Range<Int>?
         let handles: AIBlockHandles
         /// How many times this request has been sent back to the model to fix
         /// operations that failed validation.
@@ -518,7 +542,7 @@ final class AIService: ObservableObject {
                     continue
                 }
                 let shouldPublish = Date().timeIntervalSince(lastPublishedAt) > 0.045
-                    || accumulatedResponse.count < 80
+                    || accumulatedResponse.utf8.count < 80
                 if shouldPublish {
                     self.currentState = .streaming(text: accumulatedResponse)
                     lastPublishedAt = Date()
@@ -536,11 +560,12 @@ final class AIService: ObservableObject {
             self.currentState = .validating
             if let failure = self.parseAndCommitResponse(
                 rawResponse: accumulatedResponse,
-                originalDocument: request.documentText,
+                originalDocument: request.originalDocument,
                 originalHash: request.originalHash,
                 selectedText: request.selectedText,
                 sourceDocumentID: request.sourceDocumentID,
-                baseDocument: request.baseDocument,
+                snapshot: request.snapshot,
+                selectedRange: request.selectedRange,
                 handles: request.handles,
                 canRepair: request.repairAttempt < Self.maximumRepairAttempts
             ) {
@@ -588,7 +613,9 @@ final class AIService: ObservableObject {
             estimatedInput: estimate,
             originalHash: request.originalHash,
             sourceDocumentID: request.sourceDocumentID,
-            baseDocument: request.baseDocument,
+            snapshot: request.snapshot,
+            originalDocument: request.originalDocument,
+            selectedRange: request.selectedRange,
             handles: request.handles,
             repairAttempt: request.repairAttempt + 1
         )
@@ -633,19 +660,28 @@ final class AIService: ObservableObject {
         updateProposalStatus(proposal, to: .reverted)
     }
 
+    func includeBlock(at index: Int, included: Bool, in proposal: AIEditProposal) {
+        var edited = proposal
+        edited.includeBlock(at: index, included: included)
+        updateProposalStatus(edited, to: edited.status)
+        if activeProposal?.id == edited.id { activeProposal = edited }
+        if case .proposedEdit(let current) = currentState, current.id == edited.id {
+            currentState = .proposedEdit(edited)
+        }
+    }
+
     private func updateProposalStatus(_ proposal: AIEditProposal, to status: AIEditProposal.EditStatus) {
+        var replacement = proposal
+        replacement.status = status
         conversation = conversation.map { message in
             var updated = message
             if updated.editProposal?.id == proposal.id {
-                updated.editProposal?.appliedChange = proposal.appliedChange
-                updated.editProposal?.status = status
+                updated.editProposal = replacement
             }
             updated.blocks = updated.blocks.map { block in
-                guard case .editProposal(var blockProposal) = block,
+                guard case .editProposal(let blockProposal) = block,
                       blockProposal.id == proposal.id else { return block }
-                blockProposal.appliedChange = proposal.appliedChange
-                blockProposal.status = status
-                return .editProposal(blockProposal)
+                return .editProposal(replacement)
             }
             return updated
         }
@@ -669,7 +705,8 @@ final class AIService: ObservableObject {
         originalHash: String,
         selectedText: String?,
         sourceDocumentID: String,
-        baseDocument: RichDocument = RichDocument(),
+        snapshot: AIMarkdownSnapshot,
+        selectedRange: Range<Int>?,
         handles: AIBlockHandles? = nil,
         canRepair: Bool = false
     ) -> String? {
@@ -696,6 +733,16 @@ final class AIService: ObservableObject {
             return nil
         }
 
+        func completeDocument(from proposed: String) throws -> String {
+            if let selectedRange {
+                var bytes = Data(originalDocument.utf8)
+                bytes.replaceSubrange(selectedRange, with: proposed.utf8)
+                return String(decoding: bytes, as: UTF8.self)
+            }
+            return try AIDocumentOperations.respectingSelection(selectedText, original: originalDocument,
+                                                                 proposed: proposed)
+        }
+
         switch type {
         case "document_operations":
             guard let handles else {
@@ -707,17 +754,16 @@ final class AIService: ObservableObject {
 
             do {
                 let operations = try AIDocumentOperations.decode(raw, handles: handles)
-                let updated = try baseDocument.applying(operations)
-                let updatedMarkdown = try AIDocumentOperations.respectingSelection(
-                    selectedText, original: originalDocument, proposed: MarkdownDocumentSerializer.serialize(updated),
-                    serializedBase: selectedText.map { _ in MarkdownDocumentSerializer.serialize(baseDocument) }
-                )
+                let baseDocument = snapshot.document
+                let updated = try baseDocument.applying(operations, normalizing: false)
+                let rendered = snapshot.render(updated)
+                let updatedMarkdown = try completeDocument(from: rendered.text)
 
                 let changes = operations.map {
                     AIDocumentOperations.describe($0, in: baseDocument, handles: handles)
                 }
 
-                let proposal = AIEditProposal(
+                var proposal = AIEditProposal(
                     summary: summary,
                     updatedDocument: updatedMarkdown,
                     originalDocument: originalDocument,
@@ -725,6 +771,7 @@ final class AIService: ObservableObject {
                     sourceDocumentID: sourceDocumentID,
                     changes: changes
                 )
+                if selectedText == nil { proposal.blockChanges = rendered.edits }
                 activeProposal = proposal
                 conversation.append(AIMessage(
                     sender: .assistant,
@@ -745,15 +792,15 @@ final class AIService: ObservableObject {
 
         case "document_edit":
             guard let rawSummary = json["summary"] as? String,
-                  let updatedDocument = json["updated_document"] as? String,
-                  !updatedDocument.isEmpty else {
+                  let rewritten = json["updated_document"] as? String,
+                  !rewritten.isEmpty else {
                 conversation.append(AIMessage(sender: .assistant, content: "I couldn’t validate the proposed document change."))
                 currentState = .failed("The edit returned by the model was incomplete.")
                 return nil
             }
+            let updatedDocument: String
             do {
-                _ = try AIDocumentOperations.respectingSelection(selectedText, original: originalDocument,
-                                                                proposed: updatedDocument)
+                updatedDocument = try completeDocument(from: rewritten)
             } catch {
                 currentState = .failed(error.localizedDescription)
                 return nil
@@ -780,7 +827,7 @@ final class AIService: ObservableObject {
             let content = Self.decodeUnicodeEscapes(
                 in: (json["content"] as? String) ?? "Here’s the relevant place in the document."
             )
-            if let reference = makeReference(from: json) {
+            if selectedRange == nil, let reference = makeReference(from: json) {
                 conversation.append(AIMessage(
                     sender: .assistant,
                     content: content,
@@ -795,7 +842,7 @@ final class AIService: ObservableObject {
         case "chat_response", "answer":
             let content = Self.decodeUnicodeEscapes(in: (json["content"] as? String) ?? rawResponse)
             var blocks: [AIContentBlock] = [.markdown(content)]
-            if let reference = makeReference(from: json) {
+            if selectedRange == nil, let reference = makeReference(from: json) {
                 blocks.append(.documentReference(reference))
             }
             conversation.append(AIMessage(sender: .assistant, content: content, blocks: blocks))

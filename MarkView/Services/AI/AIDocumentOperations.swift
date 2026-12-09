@@ -373,3 +373,112 @@ enum AIDocumentOperations {
         }
     }
 }
+
+/// Retain the author's spelling, whitespace and line endings around AI edits.
+struct AIMarkdownSnapshot {
+    let document: RichDocument
+    private let source: Data
+    private let ranges: [UUID: Range<Int>]
+    private let newline: String
+
+    init(_ markdown: String) {
+        let bytes = Data(markdown.utf8)
+        source = bytes
+        let hasBOM = bytes.starts(with: [0xef, 0xbb, 0xbf])
+        var starts = [hasBOM ? 3 : 0]
+        var ends: [Int] = []
+        for index in bytes.indices where bytes[index] == 10 {
+            let crlf = index > 0 && bytes[index - 1] == 13
+            ends.append(crlf ? index - 1 : index)
+            starts.append(index + 1)
+        }
+        ends.append(bytes.count)
+        newline = starts.count > 1 && ends[0] + 2 == starts[1] ? "\r\n" : "\n"
+
+        var spans: [(UUID, Range<Int>)] = []
+        let body = hasBOM ? String(decoding: bytes.dropFirst(3), as: UTF8.self) : markdown
+        document = MarkdownDocumentParser.parse(body.replacingOccurrences(of: "\r\n", with: "\n")) { id, lines in
+            spans.append((id, starts[lines.lowerBound]..<ends[lines.upperBound - 1]))
+        }
+        let surviving = Set(document.blocks.map(\.id))
+        var mapped: [UUID: Range<Int>] = [:]
+        var previous: UUID?
+        for (id, range) in spans {
+            if surviving.contains(id) {
+                mapped[id] = range
+                previous = id
+            } else if let previous, let first = mapped[previous] {
+                // Normalization joins adjacent lists under their first ID.
+                mapped[previous] = first.lowerBound..<range.upperBound
+            }
+        }
+        ranges = mapped
+    }
+
+    func render(_ updated: RichDocument) -> (text: String, edits: [AIEditProposal.BlockChange]?) {
+        let originals = document.blocks
+        let indices = Dictionary(uniqueKeysWithValues: originals.indices.map { (originals[$0].id, $0) })
+        var independent = originals.map(\.id) == updated.blocks.map(\.id)
+        var edits: [AIEditProposal.BlockChange] = []
+        var output = Data()
+        output.reserveCapacity(source.count)
+        if let first = originals.first, let firstRange = ranges[first.id] {
+            output.append(source[..<firstRange.lowerBound])
+        } else {
+            output.append(source)
+            if !updated.blocks.isEmpty, source.last == 32 || source.last == 9 {
+                output.append(contentsOf: newline.utf8)
+            }
+        }
+
+        var previous: Int?
+        for (position, block) in updated.blocks.enumerated() {
+            let index = indices[block.id]
+            let range = ranges[block.id]
+            if position > 0 {
+                if let previous, let index, index == previous + 1,
+                   let left = ranges[originals[previous].id], let range {
+                    let gap = source[left.upperBound..<range.lowerBound]
+                    output.append(gap)
+                    // A changed block type can turn two adjacent lines into one
+                    // paragraph, list or quote. Keep that boundary in the batch.
+                    if gap.count <= 2, gap.elementsEqual([10]) || gap.elementsEqual([13, 10]),
+                       (!sameKind(originals[index], block) ||
+                        !sameKind(originals[previous], updated.blocks[position - 1])) {
+                        output.append(gap)
+                        independent = false
+                    }
+                } else {
+                    output.append(contentsOf: (newline + newline).utf8)
+                }
+            }
+            if let index, let range, originals[index] == block {
+                output.append(source[range])
+            } else {
+                let replacement = MarkdownDocumentSerializer.serialize(block)
+                    .replacingOccurrences(of: "\n", with: newline)
+                output.append(contentsOf: replacement.utf8)
+                if independent, let range {
+                    let preview = String(block.plainText.prefix(64))
+                    edits.append(.init(range: range, replacement: replacement,
+                                       label: "Block \(position + 1) · \(preview)"))
+                }
+            }
+            previous = index
+        }
+        if let last = originals.last, let lastRange = ranges[last.id] {
+            output.append(source[lastRange.upperBound...])
+        }
+        return (String(decoding: output, as: UTF8.self), independent && edits.count > 1 ? edits : nil)
+    }
+
+    private func sameKind(_ left: RichBlock, _ right: RichBlock) -> Bool {
+        switch (left.content, right.content) {
+        case (.paragraph, .paragraph), (.heading, .heading), (.list, .list), (.quote, .quote),
+             (.code, .code), (.table, .table), (.divider, .divider), (.raw, .raw):
+            return true
+        default:
+            return false
+        }
+    }
+}

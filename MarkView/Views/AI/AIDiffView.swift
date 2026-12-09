@@ -4,23 +4,50 @@ struct AIDiffView: View {
     let summary: String
     let originalText: String
     let proposedText: String
+    let canApply: Bool
     let onAccept: () -> Void
     let onReject: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isWipingIn = false
-    @State private var isCollapsing = false
+    @State private var review: DiffReview?
+    private var input: DiffInput { DiffInput(original: originalText, proposed: proposedText) }
 
-    private var diffSummary: DiffSummary {
-        DiffEngine.computeDiff(original: originalText, modified: proposedText)
+    var body: some View {
+        Group {
+            if let review, review.input == input {
+                DiffReviewContent(summary: summary, review: review, canApply: canApply,
+                                  onAccept: onAccept, onReject: onReject)
+            } else {
+                ProgressView("Comparing changes…").padding()
+            }
+        }
+        .task(id: input) {
+            let captured = input
+            let result = await Task.detached(priority: .userInitiated) {
+                DiffReview(input: captured)
+            }.value
+            if !Task.isCancelled { review = result }
+        }
     }
+}
 
-    private var numberedLines: [(line: DiffLine, number: String)] {
+private struct DiffInput: Equatable {
+    let original: String
+    let proposed: String
+}
+
+private struct DiffReview {
+    let input: DiffInput
+    let diff: DiffSummary
+    let numberedLines: [(line: DiffLine, number: String)]
+
+    init(input: DiffInput) {
+        self.input = input
+        diff = DiffEngine.computeDiff(original: input.original, modified: input.proposed)
         var sourceLine = 1
         var proposedLine = 1
         var result: [(line: DiffLine, number: String)] = []
 
-        for line in diffSummary.lines {
+        for line in diff.lines {
             switch line.type {
             case .same:
                 result.append((line, "\(sourceLine)"))
@@ -34,8 +61,20 @@ struct AIDiffView: View {
                 proposedLine += 1
             }
         }
-        return result
+        numberedLines = result
     }
+}
+
+private struct DiffReviewContent: View {
+    let summary: String
+    let review: DiffReview
+    let canApply: Bool
+    let onAccept: () -> Void
+    let onReject: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isWipingIn = false
+    @State private var isCollapsing = false
+
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,9 +91,9 @@ struct AIDiffView: View {
                 Spacer(minLength: 12)
 
                 HStack(spacing: 9) {
-                    Text("+\(diffSummary.additions)")
+                    Text("+\(review.diff.additions)")
                         .foregroundStyle(.green)
-                    Text("−\(diffSummary.deletions)")
+                    Text("−\(review.diff.deletions)")
                         .foregroundStyle(.red)
                 }
                 .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
@@ -66,8 +105,9 @@ struct AIDiffView: View {
 
             if !isCollapsing {
                 ScrollView([.vertical, .horizontal]) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(numberedLines.enumerated()), id: \.offset) { index, item in
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(review.numberedLines.indices, id: \.self) { index in
+                            let item = review.numberedLines[index]
                             diffLine(item.line, number: item.number, index: index)
                         }
                     }
@@ -94,6 +134,7 @@ struct AIDiffView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .disabled(!canApply)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 13)
