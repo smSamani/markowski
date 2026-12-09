@@ -122,4 +122,4 @@ Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out, and **⌘0** for ac
 
 ### Updating preview builds
 
-Open **Markowski → Check for Updates…** to check the latest successful preview build. macOS Installer updates the copy in Applications. When upgrading from a build without this menu, download the **Markowski-Update** artifact once, unzip it and open **Markowski-Update.pkg**. Reopen Markowski from Applications after Installer finishes. GitHub may require sign-in for Actions artifacts.
+Open **Markowski → Check for Updates…** to check the latest successful preview build. macOS Installer updates the copy in Applications. For the first upgrade, open the **Markowski-Update.pkg** asset from the newest **Markowski Preview** on the [releases page](https://github.com/smSamani/markowski/releases). Subsequent builds can download and verify the installer inside the app. Reopen Markowski from Applications after Installer finishes. GitHub may require sign-in for Actions artifacts.

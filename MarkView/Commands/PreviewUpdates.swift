@@ -6,7 +6,6 @@ import SwiftUI
 enum PreviewUpdates {
     private static let api = "https://api.github.com/repos/smSamani/markowski"
     static let repository = "https://github.com/smSamani/markowski"
-    static let branch = "codex/ai-edit-review"
 
     struct Build: Decodable {
         let id: Int
