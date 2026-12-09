@@ -36,6 +36,19 @@ of silently keeping only the first one. `createDocument` and `setDocument`
 are accepted as empty-document aliases only, so they cannot overwrite a
 non-empty file.
 
+`"after": "end"` (or `"last"`/`"bottom"`) appends after the last block.
+Within one batch an `InsertionCursor` keeps insertions in the order they were
+written: several `insertBlock`s after the same handle come out in sequence
+(each used to land directly after the anchor, reversing them), and an
+insertion after a block that a `replaceBlock` expanded into several lands
+after the whole replacement, not inside it.
+
+Table rows are numbered for the model the way a reader sees them — the header
+is row 0 — for `setCell`, `insertTableRow` and `deleteTableRow` alike. The
+document model counts body rows only, so the decoder converts; passing the
+number through used to delete the row below the one the model meant. Deleting
+row 0 is refused as `headerRow`.
+
 Because [RichDocument.applying](markdown-formatter.md) is all-or-nothing over
 a batch, a partly-applied assistant edit cannot exist: either every operation
 lands or the document is untouched.

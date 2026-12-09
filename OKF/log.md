@@ -1,5 +1,13 @@
 # Directory Update Log
 
+## 2026-12-09
+* **Fixed**: Applying an AI proposal could silently erase edits. The stale check compared the file *on disk* with the request-time text, so typing done after asking was overwritten by the proposal, while unsaved typing done before asking raised a false "file changed" alert; the Source-mode diff banner applied with no check at all. Apply and Revert now three-way merge (`ThreeWayMerge`, `AIEditProposal.textToApply` / `textToRevert`) against the current document and only ask when both sides changed the same lines.
+* **Fixed**: API keys were written in plaintext to `UserDefaults` whenever the data-protection keychain refused them — the normal case for ad-hoc-signed builds. `KeychainService` now falls back to the login keychain, reports failures instead of hiding them, updates in place, caches reads, and migrates any legacy plaintext key into the Keychain.
+* **Fixed**: New Chat / opening or deleting a chat during a response leaked the partial reply (and a "Cancelled" state) into the chat that replaced it, where it was saved. Stop now cancels the provider's HTTP task (`onTermination`) instead of letting it stream and bill to the end, and every request exit records its token usage.
+* **Fixed**: AI table operations: `insertTableRow`/`deleteTableRow` now use the header-inclusive row numbers the prompt promises (they hit the row below), and the header row can't be deleted. Several `insertBlock`s after one block keep their written order, an insertion after an expanded `replaceBlock` lands after all of it, and `"after": "end"` appends.
+* **Added**: Self-repair — operations that fail validation are sent back to the model once with the exact error before the turn fails. Prompt fences the document in `<document>`/`<selection>` as data (prompt-injection hardening). Responses wrapped in prose are still parsed; escape repair skips code and handles emoji surrogate pairs. Anthropic requests use prompt caching for the document-bearing system prompt.
+* **Added**: 17 regression tests (`AIOperationTests`), verified to fail against the old behaviour.
+
 ## 2026-08-14
 * **Updated**: Reorganized each model's token-policy editor into a clear primary controls row and a dedicated full-width Reset schedule bar. Manual/Daily behavior now has an icon and inline explanation, while Reset now sits beside the schedule and disables when there is no usage to clear.
 * **Updated**: Reframed the Markowski app icon from the supplied master artwork with a subtle scale increase and lower optical placement, reducing the empty lower inset inside the macOS icon mask while preserving the full face and silhouette.

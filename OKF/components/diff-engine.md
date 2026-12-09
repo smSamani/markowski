@@ -41,3 +41,13 @@ reaches it:
 
 Trimming does not change the result for any input small enough to align:
 the reconstructed original and modified sides are still exact.
+
+# Three-way merge
+
+`ThreeWayMerge.merge(base:ours:theirs:)` (same file) is a line-based diff3:
+it aligns `base` with each side by LCS (prefix/suffix trimmed, same
+matrix-size cap), walks the base lines both sides kept, and for each region
+between them takes whichever side changed it. A region both sides changed
+differently is a `.conflict`. AI proposals use it to apply their change onto
+a document the user kept editing, and to revert an applied change without
+discarding later edits.

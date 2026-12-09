@@ -21,11 +21,16 @@ accept/discard buttons).
 
 # Accept path
 
-Accepting re-checks `originalHash` against the current document's hash
-(via [DocumentSafetyService.computeHash](../components/document-safety-service.md))
-before applying — if the document changed since the proposal was
-generated, the apply is refused rather than silently overwriting
-newer edits, and the proposal's `status` becomes `.discarded` instead of
-`.applied`. See the "Edit proposals and diff review" section of
+Accepting goes through `AIEditProposal.textToApply(onto:)`, which
+three-way merges the proposal's own change (`originalDocument` →
+`updatedDocument`) onto the document as it is now, using
+[ThreeWayMerge](../components/diff-engine.md). Edits the user made after
+asking are kept; only when both touched the same lines does an alert offer
+"Apply Anyway" (replace the document with the proposal) or Cancel. The diff
+shown is the proposal's own change, so later typing is not displayed as
+"removed". Revert merges the other way (`textToRevert(from:)`), so undoing
+an AI change no longer discards what was written after it. Legacy proposals
+without `originalDocument` apply only to the exact text their
+`originalHash` was computed from. See the "Edit proposals and diff review" section of
 [ai-assistant](../architecture/ai-assistant.md) for the full flow this
 sheet sits at the end of.

@@ -64,7 +64,7 @@ code in Blender.
 | OpenRouter key | OpenRouter API | https://openrouter.ai: free models are limited |
 | Blender + BlenderMCP | all Blender skills | see above |
 | Nvidia GPU, ~16 GB VRAM | Unlimited-SVG (Baidu) local | otherwise use the browser demo: https://huggingface.co/spaces/baidu/Unlimited-SVG. Uses `trust_remote_code`: isolate it |
-| Bun ≥ 1.1 | `reanimate` | `curl -fsSL https://bun.sh/install \| bash` |
+| Bun ≥ 1.1 | `reanimate` | see https://bun.sh (official installer) |
 
 ## Not skills: libraries & services (use inside a project when relevant)
 

@@ -40,9 +40,20 @@ final class AIService: ObservableObject {
 
     // MARK: - Conversations
 
+    /// Stops the request in flight *and* disowns it. Cancelling alone only
+    /// unblocks the stream: its task still ran to completion and appended the
+    /// partial reply — and a "Cancelled" state — to whatever chat was on
+    /// screen by then, which after New Chat or opening another chat was the
+    /// wrong one, and was then saved into that chat's history.
+    private func abandonActiveRequest() {
+        activeTask?.cancel()
+        activeTask = nil
+        requestGeneration += 1
+    }
+
     /// Puts the current chat away and starts an empty one.
     func startNewChat() {
-        activeTask?.cancel()
+        abandonActiveRequest()
         persistConversation()
 
         currentSessionID = UUID()
@@ -56,7 +67,7 @@ final class AIService: ObservableObject {
     /// Reopens a chat from the history.
     func openChat(_ id: UUID) {
         guard id != currentSessionID else { return }
-        activeTask?.cancel()
+        abandonActiveRequest()
         persistConversation()
 
         guard let session = sessions.load(id) else { return }
@@ -79,6 +90,9 @@ final class AIService: ObservableObject {
     func deleteChat(_ id: UUID) -> Int {
         let freed = sessions.delete(id)
         if id == currentSessionID {
+            abandonActiveRequest()
+            activeProposal = nil
+            currentState = .idle
             currentSessionID = UUID()
             currentSessionCreatedAt = Date()
             currentSessionTitle = ChatSession.untitled
@@ -90,6 +104,9 @@ final class AIService: ObservableObject {
     @discardableResult
     func deleteAllChats() -> Int {
         let freed = sessions.deleteAll()
+        abandonActiveRequest()
+        activeProposal = nil
+        currentState = .idle
         currentSessionID = UUID()
         currentSessionCreatedAt = Date()
         currentSessionTitle = ChatSession.untitled
@@ -390,29 +407,92 @@ final class AIService: ObservableObject {
         currentState = .preparing
 
         requestGeneration += 1
-        let generation = requestGeneration
+        run(PendingRequest(
+            provider: requestProvider,
+            model: model,
+            apiKey: key,
+            prompt: outgoingPrompt,
+            documentText: documentText,
+            selectedText: selectedText,
+            documentType: documentType,
+            history: history,
+            images: images,
+            blockListing: blockListing,
+            maxOutputTokens: maxOutputTokens,
+            estimatedInput: estimatedInput,
+            originalHash: originalHash,
+            baseDocument: baseDocument,
+            handles: handles,
+            repairAttempt: 0
+        ), generation: requestGeneration)
+    }
 
+    /// Everything needed to send — or re-send — one request.
+    private struct PendingRequest {
+        let provider: AIProvider
+        let model: AIModel
+        let apiKey: String
+        let prompt: String
+        let documentText: String
+        let selectedText: String?
+        let documentType: String
+        let history: [AIMessage]
+        let images: [AIImageAttachment]
+        let blockListing: String
+        let maxOutputTokens: Int?
+        let estimatedInput: Int
+        let originalHash: String
+        let baseDocument: RichDocument
+        let handles: AIBlockHandles
+        /// How many times this request has been sent back to the model to fix
+        /// operations that failed validation.
+        let repairAttempt: Int
+    }
+
+    /// Operations that fail validation (an invented handle, a missing field, a
+    /// header-row delete) are sent back once with the exact error, which a
+    /// model nearly always fixes — instead of ending the turn on an error the
+    /// user can do nothing about.
+    private static let maximumRepairAttempts = 1
+
+    private func run(_ request: PendingRequest, generation: Int) {
         activeTask = Task { [weak self] in
             guard let self else { return }
 
             var accumulatedResponse = ""
             var reportedUsage: AITokenUsage?
 
+            // Every exit records what the request cost — a stopped, failed or
+            // superseded request still spent the tokens it generated, and
+            // leaving those off the ledger let a capped model run past its cap.
+            var usageRecorded = false
+            @MainActor func recordUsage() {
+                guard !usageRecorded else { return }
+                usageRecorded = true
+                guard reportedUsage != nil || !accumulatedResponse.isEmpty else { return }
+                self.tokenUsageStore.record(reportedUsage ?? AITokenUsage(
+                    inputTokens: request.estimatedInput,
+                    outputTokens: max(1, accumulatedResponse.count / 4),
+                    isEstimated: true
+                ), for: request.model)
+            }
+            defer { recordUsage() }
+
             do {
                 guard self.requestGeneration == generation else { return }
                 self.currentState = .thinking
-                let stream = requestProvider.streamResponse(
-                    prompt: outgoingPrompt,
-                    documentText: documentText,
-                    selectedText: selectedText,
-                    documentType: documentType,
-                    history: history,
-                    images: images,
-                    blockListing: blockListing,
-                    model: model,
-                    apiKey: key,
-                    maxOutputTokens: maxOutputTokens,
-                    reasoningEffort: self.tokenUsageStore.policy(for: model).reasoningEffort
+                let stream = request.provider.streamResponse(
+                    prompt: request.prompt,
+                    documentText: request.documentText,
+                    selectedText: request.selectedText,
+                    documentType: request.documentType,
+                    history: request.history,
+                    images: request.images,
+                    blockListing: request.blockListing,
+                    model: request.model,
+                    apiKey: request.apiKey,
+                    maxOutputTokens: request.maxOutputTokens,
+                    reasoningEffort: self.tokenUsageStore.policy(for: request.model).reasoningEffort
                 )
 
                 var lastPublishedAt = Date.distantPast
@@ -445,21 +525,19 @@ final class AIService: ObservableObject {
                     return
                 }
 
-                let finalUsage = reportedUsage ?? AITokenUsage(
-                    inputTokens: estimatedInput,
-                    outputTokens: max(1, accumulatedResponse.count / 4),
-                    isEstimated: true
-                )
-                self.tokenUsageStore.record(finalUsage, for: model)
+                recordUsage()
 
                 self.currentState = .validating
-                self.parseAndCommitResponse(
+                if let failure = self.parseAndCommitResponse(
                     rawResponse: accumulatedResponse,
-                    originalDocument: documentText,
-                    originalHash: originalHash,
-                    baseDocument: baseDocument,
-                    handles: handles
-                )
+                    originalDocument: request.documentText,
+                    originalHash: request.originalHash,
+                    baseDocument: request.baseDocument,
+                    handles: request.handles,
+                    canRepair: request.repairAttempt < Self.maximumRepairAttempts
+                ) {
+                    self.run(self.repair(request, response: accumulatedResponse, error: failure), generation: generation)
+                }
             } catch is CancellationError {
                 guard self.requestGeneration == generation else { return }
                 self.commitPartialResponse(accumulatedResponse, state: .cancelled)
@@ -468,6 +546,35 @@ final class AIService: ObservableObject {
                 self.commitPartialResponse(accumulatedResponse, state: .failed(self.userFacingError(for: error)))
             }
         }
+    }
+
+    /// The same request again, with the model's failed answer and the reason
+    /// it was refused added to the conversation it sees.
+    private func repair(_ request: PendingRequest, response: String, error: String) -> PendingRequest {
+        PendingRequest(
+            provider: request.provider,
+            model: request.model,
+            apiKey: request.apiKey,
+            prompt: """
+            Your previous document_operations could not be applied: \(error)
+            Reply again with the complete corrected JSON object for my original request. Use only the [handles] listed in the document, and follow the OPERATIONS format exactly.
+            """,
+            documentText: request.documentText,
+            selectedText: request.selectedText,
+            documentType: request.documentType,
+            history: request.history + [
+                AIMessage(sender: .user, content: request.prompt, attachments: request.images),
+                AIMessage(sender: .assistant, content: response)
+            ],
+            images: [],
+            blockListing: request.blockListing,
+            maxOutputTokens: request.maxOutputTokens,
+            estimatedInput: request.estimatedInput + response.count / 4,
+            originalHash: request.originalHash,
+            baseDocument: request.baseDocument,
+            handles: request.handles,
+            repairAttempt: request.repairAttempt + 1
+        )
     }
 
     func cancelRequest() {
@@ -528,14 +635,19 @@ final class AIService: ObservableObject {
         currentState = state
     }
 
+    /// Commits the response to the conversation. Returns the validation error
+    /// instead, without committing anything, when `canRepair` and the model's
+    /// operations were refused — the caller then asks the model to fix them.
+    @discardableResult
     private func parseAndCommitResponse(
         rawResponse: String,
         originalDocument: String,
         originalHash: String,
         baseDocument: RichDocument = RichDocument(),
-        handles: AIBlockHandles? = nil
-    ) {
-        let cleanResponse = Self.stripCodeFence(from: rawResponse)
+        handles: AIBlockHandles? = nil,
+        canRepair: Bool = false
+    ) -> String? {
+        let cleanResponse = AIResponseParsing.envelope(from: rawResponse)
 
         guard let data = cleanResponse.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -548,23 +660,23 @@ final class AIService: ObservableObject {
                     cleanResponse,
                     state: .failed("The model’s response was cut off before it finished. Try again, ask for a smaller change, or choose another model.")
                 )
-                return
+                return nil
             }
             conversation.append(AIMessage(
                 sender: .assistant,
                 content: Self.decodeUnicodeEscapes(in: rawResponse.trimmingCharacters(in: .whitespacesAndNewlines))
             ))
             currentState = .idle
-            return
+            return nil
         }
 
         switch type {
         case "document_operations":
             guard let handles else {
                 currentState = .failed("The assistant proposed changes for a document that is no longer open.")
-                return
+                return nil
             }
-            let summary = (json["summary"] as? String) ?? "Proposed changes"
+            let summary = Self.decodeUnicodeEscapes(in: (json["summary"] as? String) ?? "Proposed changes")
             let raw = (json["operations"] as? [[String: Any]]) ?? []
 
             do {
@@ -596,6 +708,7 @@ final class AIService: ObservableObject {
                 // half-applied — the document is never left partly edited.
                 let detail = (error as? LocalizedError)?.errorDescription
                     ?? "The assistant's proposed change couldn't be applied."
+                if canRepair { return detail }
                 conversation.append(AIMessage(sender: .assistant, content: summary))
                 currentState = .failed(detail)
             }
@@ -606,7 +719,7 @@ final class AIService: ObservableObject {
                   !updatedDocument.isEmpty else {
                 conversation.append(AIMessage(sender: .assistant, content: "I couldn’t validate the proposed document change."))
                 currentState = .failed("The edit returned by the model was incomplete.")
-                return
+                return nil
             }
             let summary = Self.decodeUnicodeEscapes(in: rawSummary)
 
@@ -659,6 +772,7 @@ final class AIService: ObservableObject {
             conversation.append(AIMessage(sender: .assistant, content: content))
             currentState = .idle
         }
+        return nil
     }
 
     private func makeReference(from json: [String: Any]) -> DocumentReference? {
@@ -717,7 +831,7 @@ final class AIService: ObservableObject {
     /// fired on any prompt containing "find", "mention", or "talk about", so
     /// requests like "find the typos and fix them" never reached the model at
     /// all and came back as an unrelated document reference.
-    static func localSearchTerm(from prompt: String) -> String? {
+    nonisolated static func localSearchTerm(from prompt: String) -> String? {
         let normalized = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard normalized.count <= 200 else { return nil }
 
@@ -792,93 +906,15 @@ final class AIService: ObservableObject {
         return "The AI provider couldn’t complete that request. Try again or choose another model."
     }
 
-    static func stripCodeFence(from rawResponse: String) -> String {
-        var value = rawResponse.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("```json") { value = String(value.dropFirst(7)) }
-        else if value.hasPrefix("```") { value = String(value.dropFirst(3)) }
-        if value.hasSuffix("```") { value = String(value.dropLast(3)) }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated static func stripCodeFence(from rawResponse: String) -> String {
+        AIResponseParsing.stripCodeFence(from: rawResponse)
     }
 
-    /// Providers stream a JSON envelope. Reveal only the already-available
-    /// prose while it is incomplete; the inspector never exposes the envelope
-    /// itself as debug text.
-    static func extractPartialContent(from rawResponse: String) -> String {
-        // A `document_edit` has no "content" — its prose lives in "summary",
-        // and without this the sidebar showed nothing at all for every rewrite.
-        for key in ["\"content\"", "\"summary\""] {
-            if let value = stringValue(forKey: key, in: rawResponse) {
-                return value
-            }
-        }
-        return ""
+    nonisolated static func extractPartialContent(from rawResponse: String) -> String {
+        AIResponseParsing.extractPartialContent(from: rawResponse)
     }
 
-    private static func stringValue(forKey key: String, in rawResponse: String) -> String? {
-        guard let marker = rawResponse.range(of: key) else { return nil }
-        let suffix = rawResponse[marker.upperBound...]
-        guard let colon = suffix.firstIndex(of: ":") else { return nil }
-        var cursor = suffix.index(after: colon)
-
-        while cursor < suffix.endIndex, suffix[cursor].isWhitespace { cursor = suffix.index(after: cursor) }
-        guard cursor < suffix.endIndex, suffix[cursor] == "\"" else { return nil }
-        cursor = suffix.index(after: cursor)
-
-        var result = ""
-        var escaped = false
-        while cursor < suffix.endIndex {
-            let character = suffix[cursor]
-            cursor = suffix.index(after: cursor)
-
-            if escaped {
-                switch character {
-                case "n": result.append("\n")
-                case "r": result.append("\r")
-                case "t": result.append("\t")
-                case "\\", "\"", "/": result.append(character)
-                case "u":
-                    var hex = ""
-                    for _ in 0..<4 where cursor < suffix.endIndex {
-                        hex.append(suffix[cursor])
-                        cursor = suffix.index(after: cursor)
-                    }
-                    if let value = UInt32(hex, radix: 16), let scalar = UnicodeScalar(value) {
-                        result.unicodeScalars.append(scalar)
-                    } else {
-                        result.append("u")
-                        result.append(contentsOf: hex)
-                    }
-                default: result.append(character)
-                }
-                escaped = false
-            } else if character == "\\" {
-                escaped = true
-            } else if character == "\"" {
-                break
-            } else {
-                result.append(character)
-            }
-        }
-        return result
-    }
-
-    static func decodeUnicodeEscapes(in text: String) -> String {
-        guard text.range(of: #"\\?u[0-9a-fA-F]{4}"#, options: .regularExpression) != nil else {
-            return text
-        }
-
-        let pattern = #"\\?u([0-9a-fA-F]{4})"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let mutable = NSMutableString(string: text)
-        let matches = regex.matches(
-            in: text,
-            range: NSRange(location: 0, length: (text as NSString).length)
-        )
-        for match in matches.reversed() {
-            let hex = (text as NSString).substring(with: match.range(at: 1))
-            guard let value = UInt32(hex, radix: 16), let scalar = UnicodeScalar(value) else { continue }
-            mutable.replaceCharacters(in: match.range, with: String(Character(scalar)))
-        }
-        return mutable as String
+    nonisolated static func decodeUnicodeEscapes(in text: String) -> String {
+        AIResponseParsing.decodeUnicodeEscapes(in: text)
     }
 }

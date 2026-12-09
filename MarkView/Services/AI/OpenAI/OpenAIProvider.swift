@@ -62,7 +62,7 @@ final class OpenAIProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         return AsyncThrowingStream { continuation in
-            Task {
+            let task = Task {
                 do {
                     guard let url = URL(string: "https://api.openai.com/v1/chat/completions") else {
                         continuation.finish(throwing: URLError(.badURL))
@@ -157,6 +157,9 @@ final class OpenAIProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            // Stop must reach the network: without this, cancelling the
+            // consumer left the request streaming (and billing) to the end.
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

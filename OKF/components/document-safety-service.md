@@ -16,11 +16,6 @@ Four static functions, each independent:
   document text. Used as the identity of "this exact content" across the
   app — see [ai-assistant](/architecture/ai-assistant.md) for how it
   guards edit proposals.
-- `hasFileChangedExternally(fileURL:originalHash:)`: re-reads the file at
-  `fileURL` and compares its hash to a previously captured
-  `originalHash`. Returns `false` (not changed) if the file can't be
-  read, i.e. it fails closed toward "assume unchanged" rather than
-  surfacing a spurious conflict.
 - `saveDocumentSafely(to:content:)`: writes UTF-8 data with the
   `.atomic` option, so a save can't leave a half-written file if the app
   is interrupted mid-write.
@@ -33,6 +28,8 @@ Four static functions, each independent:
 
 # Relationship to FileWatcher
 
-`hasFileChangedExternally` is a pull-based, on-demand check (e.g. "was
-this changed since I last hashed it, right before I save"), distinct
-from [FileWatcher](file-watcher.md)'s push-based OS-level notifications.
+External changes are [FileWatcher](file-watcher.md)'s job (push-based OS
+notifications). The on-disk hash check that used to guard AI proposals was
+removed: it compared the file on disk rather than the open document, so it
+missed unsaved typing; proposals now merge against the live text instead
+(see [ai-assistant](/architecture/ai-assistant.md)).

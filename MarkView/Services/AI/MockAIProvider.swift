@@ -28,7 +28,7 @@ final class MockAIProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let task = Task {
                 do {
                     let lowerPrompt = prompt.lowercased()
                     let isEdit = lowerPrompt.contains("make")
@@ -82,6 +82,9 @@ final class MockAIProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            // Stop must reach the network: without this, cancelling the
+            // consumer left the request streaming (and billing) to the end.
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 }

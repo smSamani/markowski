@@ -443,3 +443,27 @@ enum AIRequestState: Equatable {
     case failed(String)
     case cancelled
 }
+
+
+extension AIEditProposal {
+    /// The document text that applies this proposal to `current`.
+    ///
+    /// The proposal was computed against `originalDocument`. If the user kept
+    /// editing after asking, the proposal's change is merged onto what they
+    /// have now instead of replacing it; `.conflict` means both touched the
+    /// same lines. A legacy proposal without its original can only be applied
+    /// unchanged to the exact text it was made from.
+    func textToApply(onto current: String) -> ThreeWayMerge.Result {
+        guard let originalDocument else {
+            return DocumentSafetyService.computeHash(text: current) == originalHash ? .merged(updatedDocument) : .conflict
+        }
+        return ThreeWayMerge.merge(base: originalDocument, ours: current, theirs: updatedDocument)
+    }
+
+    /// The document text that takes this (applied) proposal back out of
+    /// `current`, keeping anything the user wrote since it was applied.
+    func textToRevert(from current: String) -> ThreeWayMerge.Result {
+        guard let originalDocument else { return .conflict }
+        return ThreeWayMerge.merge(base: updatedDocument, ours: current, theirs: originalDocument)
+    }
+}

@@ -44,6 +44,8 @@ struct DocumentView: View {
     @State private var selectedText: String?
     @State private var selectionRequest: PreviewSelectionRequest?
     @State private var refreshTrigger = UUID()
+    /// A proposal whose change overlaps edits made since it was prepared.
+    @State private var conflictingProposal: AIEditProposal?
     @State private var dragStartWidth: Double?
     @State private var formatDragStartWidth: Double?
     @State private var formatNotice: String?
@@ -264,6 +266,23 @@ struct DocumentView: View {
                 .help("Markowski (⌘⌥A)")
             }
         }
+        .alert("Document changed", isPresented: Binding(
+            get: { conflictingProposal != nil },
+            set: { if !$0 { conflictingProposal = nil } }
+        )) {
+            // Captured now: dismissal may clear the state before the action runs.
+            let proposal = conflictingProposal
+            Button("Apply Anyway", role: .destructive) {
+                if let proposal {
+                    applyEditWithUndo(proposal.updatedDocument)
+                    aiService.markProposalApplied(proposal)
+                }
+                conflictingProposal = nil
+            }
+            Button("Cancel", role: .cancel) { conflictingProposal = nil }
+        } message: {
+            Text("You've edited the same lines this proposal changes. Applying anyway replaces the whole document with the proposal, discarding those edits.")
+        }
         .background(keyboardShortcuts)
         .background(MarkViewWindowConfigurator())
         .onAppear {
@@ -397,11 +416,18 @@ struct DocumentView: View {
                         if let proposal = aiService.activeProposal, proposal.status == .pending {
                             AIDiffView(
                                 summary: proposal.summary,
-                                originalText: document.text,
+                                // The diff is the proposal's own change; the
+                                // user's later typing is not "removed" by it.
+                                originalText: proposal.originalDocument ?? document.text,
                                 proposedText: proposal.updatedDocument,
                                 onAccept: {
-                                    applyEditWithUndo(proposal.updatedDocument)
-                                    aiService.markProposalApplied(proposal)
+                                    switch proposal.textToApply(onto: document.text) {
+                                    case .merged(let text):
+                                        applyEditWithUndo(text)
+                                        aiService.markProposalApplied(proposal)
+                                    case .conflict:
+                                        conflictingProposal = proposal
+                                    }
                                 },
                                 onReject: {
                                     aiService.discardProposal()

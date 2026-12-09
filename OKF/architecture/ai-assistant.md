@@ -53,8 +53,9 @@ any `blockId` a model sends.
 Each provider has its own stable `keychainAccount` (for example
 `gemini_api_key`, `anthropic_api_key`, or `groq_api_key`).
 [KeychainService](/components/keychain-service.md)
-reads/writes them via macOS Keychain Services, with a base64-in-`UserDefaults`
-fallback only when Keychain access itself is unavailable. The
+reads/writes them via macOS Keychain Services (data-protection keychain,
+then login keychain) and never stores them anywhere else; keys left in
+plaintext `UserDefaults` by older builds are migrated on first read. The
 [AISettingsView](/views/ai-settings-view.md) is the only place keys are
 entered.
 
@@ -78,6 +79,34 @@ models are not exposed in the user-facing picker.
 Image attachments travel from the composer through `AIService.sendMessage`;
 Gemini serializes them as `inline_data`, while OpenAI uses data-URL
 `image_url` content parts.
+
+# The document is data, not instructions
+
+The prompt fences the document (block listing or raw text) in `<document>`
+and the user's selection in `<selection>`, and a SECURITY section tells the
+model that nothing inside them is an instruction. An opened file is
+untrusted input: without the fence, a Markdown file containing "ignore
+previous instructions…" could steer the edits the assistant proposed. The
+diff review remains the final gate.
+
+# Reading the response
+
+`AIResponseParsing` (in `AIProvider.swift`, pure Foundation so it is unit
+tested) finds the envelope even when a model wraps it in prose or a code
+fence — only an object with a string `type` counts, so a chat answer that
+merely contains a JSON example is left alone. Visible Unicode escapes are
+repaired outside code spans and fences only, surrogate pairs (emoji) decode
+correctly, and the backslash-less `u0633` form is decoded only for non-Latin
+characters not glued to a preceding letter, so identifiers like `menu0042`
+survive.
+
+# Self-repair
+
+When `document_operations` fail validation (an invented handle, a missing
+field, a header-row delete), `AIService` sends the request back once with
+the model's own answer and the exact error, and asks for corrected JSON,
+before reporting a failure. Each attempt is a `PendingRequest` re-run under
+the same request generation, so Stop and New Chat still abandon it.
 
 # Request lifecycle
 
@@ -124,16 +153,32 @@ Failures carry the provider's own words: a non-200 becomes an
 so the sidebar distinguishes a rejected key from a missing model from a
 quota trip.
 
+Stop reaches the network: every provider's stream cancels its HTTP task in
+`onTermination`, so a stopped response no longer keeps generating (and
+billing) in the background. Whatever a request generated is recorded in the
+token ledger on every exit — completed, stopped, failed or superseded.
+Starting a new chat, opening another, or deleting the current one abandons
+the request in flight (bumping the generation), so its partial reply can't
+land in — and be saved into — the chat that replaced it. Anthropic requests
+mark the system prompt (which carries the document) as cacheable, so
+follow-ups about the same document read it from the prompt cache; cached
+input is still counted in usage.
+
 # Edit proposals and diff review
 
 When the assistant's response includes a document rewrite, it becomes an
 `AIEditProposal` (`summary`, `updatedDocument`, `originalDocument`, `originalHash`,
 `status: pending|applied|discarded|reverted`). `originalHash` is the same
 SHA-256 hash produced by
-[DocumentSafetyService](/components/document-safety-service.md), so the
-app can refuse to apply a proposal computed against a version of the
-document that has since changed. [DiffEngine](/components/diff-engine.md)
-computes an LCS-based line diff between the current text and
+[DocumentSafetyService](/components/document-safety-service.md). Apply and
+Revert three-way merge against the document *as it is now*
+(`AIEditProposal.textToApply(onto:)` / `textToRevert(from:)`, built on
+[ThreeWayMerge](/components/diff-engine.md)), so text typed after the request
+survives; only overlapping edits raise a "Document changed" alert. The old
+check compared the file *on disk*, which missed unsaved typing (the proposal
+then overwrote it) and flagged every not-yet-autosaved edit as an external
+change. [DiffEngine](/components/diff-engine.md)
+computes an LCS-based line diff between `originalDocument` and
 `updatedDocument`, rendered by [DiffReviewSheet](/views/diff-review-sheet.md)
 and [AIDiffView](/views/diff-review-sheet.md) before the user accepts or
 discards it. The original snapshot remains attached to the committed proposal,

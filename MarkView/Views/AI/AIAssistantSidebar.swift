@@ -168,6 +168,9 @@ struct AIAssistantSidebar: View {
     @State private var pinnedContext: PromptContext?
     @State private var composerFocusToken: UUID?
     @State private var conflictError: String?
+    /// What "Apply Anyway" / "Revert Anyway" does for the conflict on screen.
+    @State private var conflictOverride: (() -> Void)?
+    @State private var conflictOverrideTitle = "Apply Anyway"
     @State private var isModelPickerPresented = false
     @State private var modelSearchQuery = ""
     @State private var attachments: [ComposerAttachment] = []
@@ -223,18 +226,22 @@ struct AIAssistantSidebar: View {
             reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.46, dampingFraction: 0.58),
             value: hasStartedConversation
         )
-        .alert("File changed", isPresented: Binding(
+        .alert("Document changed", isPresented: Binding(
             get: { conflictError != nil },
-            set: { if !$0 { conflictError = nil } }
+            set: { if !$0 { conflictError = nil; conflictOverride = nil } }
         )) {
-            Button("Apply Anyway") {
-                if let proposal = aiService.activeProposal {
-                    forceApplyProposal(proposal)
-                }
+            // Captured now: dismissal may clear the state before the action runs.
+            let override = conflictOverride
+            Button(conflictOverrideTitle, role: .destructive) {
+                override?()
+                conflictOverride = nil
             }
-            Button("Cancel", role: .cancel) { conflictError = nil }
+            Button("Cancel", role: .cancel) {
+                conflictError = nil
+                conflictOverride = nil
+            }
         } message: {
-            Text(conflictError ?? "The file changed while this proposal was being prepared.")
+            Text(conflictError ?? "The document changed while this proposal was being prepared.")
         }
         .sheet(item: $editingPastedItem) { item in
             PastedTextEditorSheet(
@@ -1653,10 +1660,22 @@ struct AIAssistantSidebar: View {
         }
     }
 
+    /// Takes the AI change back out while keeping anything typed since it was
+    /// applied. Restoring the saved original wholesale used to erase that.
     private func revertProposal(_ proposal: AIEditProposal) {
         guard let originalDocument = proposal.originalDocument else { return }
-        onApplyEdit?(originalDocument)
-        aiService.markProposalReverted(proposal)
+        switch proposal.textToRevert(from: documentText) {
+        case .merged(let text):
+            onApplyEdit?(text)
+            aiService.markProposalReverted(proposal)
+        case .conflict:
+            conflictOverrideTitle = "Revert Anyway"
+            conflictOverride = {
+                onApplyEdit?(originalDocument)
+                aiService.markProposalReverted(proposal)
+            }
+            conflictError = "You've edited the same lines since this change was applied. Reverting anyway restores the whole document to before the change, discarding those edits."
+        }
     }
 
     private func submitCurrentPrompt() {
@@ -1730,17 +1749,25 @@ struct AIAssistantSidebar: View {
         )
     }
 
+    /// Applies the proposal on top of the document as it is *now*.
+    ///
+    /// The old check compared the file on disk, which missed everything typed
+    /// since the request (the proposal then overwrote it) and flagged every
+    /// not-yet-autosaved edit as an external change.
     private func applyProposal(_ proposal: AIEditProposal) {
-        if DocumentSafetyService.hasFileChangedExternally(fileURL: fileURL, originalHash: proposal.originalHash) {
-            conflictError = "The file on disk changed after this proposal was prepared. Review it before applying."
-            return
+        switch proposal.textToApply(onto: documentText) {
+        case .merged(let text):
+            commitProposal(proposal, text: text)
+        case .conflict:
+            conflictOverrideTitle = "Apply Anyway"
+            conflictOverride = { commitProposal(proposal, text: proposal.updatedDocument) }
+            conflictError = "You've edited the same lines this proposal changes. Applying anyway replaces the whole document with the proposal, discarding those edits."
         }
-        forceApplyProposal(proposal)
     }
 
-    private func forceApplyProposal(_ proposal: AIEditProposal) {
+    private func commitProposal(_ proposal: AIEditProposal, text: String) {
         aiService.currentState = .applying
-        onApplyEdit?(proposal.updatedDocument)
+        onApplyEdit?(text)
         aiService.markProposalApplied(proposal)
     }
 

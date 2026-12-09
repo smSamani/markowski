@@ -37,24 +37,38 @@ final class AnthropicProvider: AIProvider {
         reasoningEffort: AIReasoningEffort?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            Task {
+            let task = Task {
                 do {
                     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
                     request.httpMethod = "POST"
                     configure(&request, apiKey: apiKey)
 
-                    var messages = history.suffix(6).map { message in
-                        ["role": message.sender == .user ? "user" : "assistant", "content": message.content]
-                    }
+                    // Empty turns are rejected by the API, and the conversation
+                    // must open with a user turn; a six-message window can
+                    // start on an assistant reply.
+                    var messages = history.suffix(6)
+                        .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        .map { message in
+                            ["role": message.sender == .user ? "user" : "assistant", "content": message.content]
+                        }
+                    while messages.first?["role"] == "assistant" { messages.removeFirst() }
                     messages.append(["role": "user", "content": prompt])
                     request.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": model.id,
-                        "system": AIPromptBuilder.systemInstruction(
-                            documentText: documentText,
-                            selectedText: selectedText,
-                            documentType: documentType,
-                            blockListing: blockListing
-                        ),
+                        // The system prompt carries the whole document and is
+                        // resent every turn; marking it cacheable lets follow-up
+                        // questions about the same document read it from
+                        // Anthropic's prompt cache at a fraction of the price.
+                        "system": [[
+                            "type": "text",
+                            "text": AIPromptBuilder.systemInstruction(
+                                documentText: documentText,
+                                selectedText: selectedText,
+                                documentType: documentType,
+                                blockListing: blockListing
+                            ),
+                            "cache_control": ["type": "ephemeral"]
+                        ]],
                         "messages": messages,
                         "max_tokens": min(maxOutputTokens ?? 16_384, 16_384),
                         "stream": true
@@ -79,7 +93,11 @@ final class AnthropicProvider: AIProvider {
                         guard let data = payload.data(using: .utf8),
                               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
                         if let usage = json["usage"] as? [String: Any] {
-                            let input = usage["input_tokens"] as? Int ?? 0
+                            // With prompt caching, cached and newly cached input
+                            // is reported separately from `input_tokens`.
+                            let input = (usage["input_tokens"] as? Int ?? 0)
+                                + (usage["cache_creation_input_tokens"] as? Int ?? 0)
+                                + (usage["cache_read_input_tokens"] as? Int ?? 0)
                             let output = usage["output_tokens"] as? Int ?? 0
                             if input + output > 0 {
                                 continuation.yield(.usage(AITokenUsage(inputTokens: input, outputTokens: output)))
@@ -98,6 +116,9 @@ final class AnthropicProvider: AIProvider {
                     continuation.finish(throwing: error)
                 }
             }
+            // Stop must reach the network: without this, cancelling the
+            // consumer left the request streaming (and billing) to the end.
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 

@@ -8,17 +8,6 @@ struct DocumentSafetyService {
         return hashed.compactMap { String(format: "%02x", $0) }.joined()
     }
 
-    static func hasFileChangedExternally(fileURL: URL?, originalHash: String) -> Bool {
-        guard let url = fileURL else { return false }
-        do {
-            let currentText = try String(contentsOf: url, encoding: .utf8)
-            let currentHash = computeHash(text: currentText)
-            return currentHash != originalHash
-        } catch {
-            return false
-        }
-    }
-
     /// Writes a document straight to disk.
     ///
     /// - Warning: Not for a file owned by `DocumentGroup`. `NSDocument`
