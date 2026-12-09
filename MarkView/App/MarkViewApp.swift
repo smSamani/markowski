@@ -21,7 +21,6 @@ struct MarkViewApp: App {
         }
         .defaultSize(width: 820, height: 540)
         .windowResizability(.contentMinSize)
-        .commands { UtilityCommands() }
 
         Window("Software Update", id: "software-update") {
             SoftwareUpdatesView()

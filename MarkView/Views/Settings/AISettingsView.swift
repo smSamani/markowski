@@ -4,6 +4,7 @@ struct AISettingsView: View {
     @State private var selectedProvider: AIProviderType = .gemini
     @State private var keyDraft = ""
     @State private var configuredProviders: Set<AIProviderType> = []
+    @State private var needsKeychainRetry: Set<AIProviderType> = []
     @State private var editingProviders: Set<AIProviderType> = []
     @State private var testingProvider: AIProviderType?
     @State private var statusByProvider: [AIProviderType: String] = [:]
@@ -188,6 +189,12 @@ struct AISettingsView: View {
                 }
             }
 
+            if needsKeychainRetry.contains(selectedProvider) {
+                Button("Retry Keychain Access") {
+                    refreshKey(for: selectedProvider)
+                    Task { await loadModels(for: selectedProvider) }
+                }
+            }
             if let status = statusByProvider[selectedProvider] {
                 Label(status, systemImage: status.localizedCaseInsensitiveContains("failed") ? "exclamationmark.triangle" : "info.circle")
                     .font(.system(size: 11.5))
@@ -552,9 +559,22 @@ struct AISettingsView: View {
     }
 
     private func loadKeys() {
-        configuredProviders = Set(visibleProviders.filter { provider in
-            !(KeychainService.shared.getKey(forAccount: provider.keychainAccount) ?? "").isEmpty
-        })
+        for provider in visibleProviders { refreshKey(for: provider) }
+    }
+
+    private func refreshKey(for provider: AIProviderType) {
+        do {
+            if let key = try KeychainService.shared.loadKey(forAccount: provider.keychainAccount), !key.isEmpty {
+                configuredProviders.insert(provider)
+            } else {
+                configuredProviders.remove(provider)
+            }
+            if needsKeychainRetry.remove(provider) != nil { statusByProvider[provider] = nil }
+        } catch {
+            configuredProviders.remove(provider)
+            needsKeychainRetry.insert(provider)
+            statusByProvider[provider] = "Keychain access or migration failed. Unlock or allow Keychain access, then retry. " + error.localizedDescription
+        }
     }
 
     private func beginEditing() {
@@ -575,6 +595,7 @@ struct AISettingsView: View {
         do {
             try KeychainService.shared.saveKey(trimmed, forAccount: provider.keychainAccount)
             configuredProviders.insert(provider)
+            needsKeychainRetry.remove(provider)
             editingProviders.remove(provider)
             keyDraft = ""
             statusByProvider[provider] = "Key saved securely. Test the connection when ready."

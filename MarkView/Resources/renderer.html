@@ -193,7 +193,7 @@
       background: rgba(90, 130, 200, 0.30);
     }
     .mv-gap-add {
-      pointer-events: none;
+      pointer-events: auto;
       position: relative;
       display: inline-flex;
       align-items: center;
@@ -211,7 +211,6 @@
       white-space: nowrap;
       transition: transform 0.13s ease-out, background-color 0.13s ease-out, box-shadow 0.13s ease-out;
     }
-    .mv-gap:hover .mv-gap-add, .mv-gap:focus-within .mv-gap-add { pointer-events: auto; }
     .mv-gap-add:hover {
       transform: scale(1.05);
       background: #ffffff;
@@ -292,8 +291,7 @@
         border-color: rgba(255, 255, 255, 0.18);
         color: #dfe6f2;
       }
-      .mv-gap:hover .mv-gap-add, .mv-gap:focus-within .mv-gap-add { pointer-events: auto; }
-    .mv-gap-add:hover { background: rgba(74, 74, 80, 1); }
+      .mv-gap-add:hover { background: rgba(74, 74, 80, 1); }
 
       .mv-insert-menu {
         background: rgba(44, 44, 46, 0.94);
@@ -692,7 +690,7 @@
           MV_ICONS.plus + '<span>Add block</span>' +
         '</button>';
 
-      gap.querySelector('.mv-gap-add').addEventListener('mousedown', (event) => {
+      gap.querySelector('.mv-gap-add').addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
         openInsertMenu(gap, offset);

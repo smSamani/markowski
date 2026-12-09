@@ -43,16 +43,7 @@ final class AnthropicProvider: AIProvider {
                     request.httpMethod = "POST"
                     configure(&request, apiKey: apiKey)
 
-                    // Empty turns are rejected by the API, and the conversation
-                    // must open with a user turn; a six-message window can
-                    // start on an assistant reply.
-                    var messages = history.suffix(6)
-                        .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                        .map { message in
-                            ["role": message.sender == .user ? "user" : "assistant", "content": message.content]
-                        }
-                    while messages.first?["role"] == "assistant" { messages.removeFirst() }
-                    messages.append(["role": "user", "content": prompt])
+                    let messages = Self.messages(history: history, prompt: prompt)
                     request.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": model.id,
                         // The system prompt carries the whole document and is
@@ -113,6 +104,31 @@ final class AnthropicProvider: AIProvider {
             // consumer left the request streaming (and billing) to the end.
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// This adapter is text-only. Preserve historical image turns without
+    /// forwarding their bytes to a provider selected later in the chat.
+    static func messages(history: [AIMessage], prompt: String) -> [[String: String]] {
+        var result: [[String: String]] = []
+        func append(role: String, text: String) {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            if result.last?["role"] == role {
+                result[result.count - 1]["content", default: ""] += "\n\n" + text
+            } else if !result.isEmpty || role == "user" {
+                result.append(["role": role, "content": text])
+            }
+        }
+        for message in history.suffix(6) {
+            let role = message.sender == .user ? "user" : "assistant"
+            var content = message.content
+            if message.sender == .user, !message.attachments.isEmpty {
+                let note = "[Earlier image attachment omitted from text history.]"
+                content = content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? note : content + "\n" + note
+            }
+            append(role: role, text: content)
+        }
+        append(role: "user", text: prompt)
+        return result
     }
 
     private func configure(_ request: inout URLRequest, apiKey: String) {

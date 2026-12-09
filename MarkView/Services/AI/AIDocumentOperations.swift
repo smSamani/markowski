@@ -53,7 +53,7 @@ enum AIOperationError: LocalizedError, Equatable {
         case .missingField(let operation, let field):
             return "The assistant’s “\(operation)” was missing “\(field)”."
         case .headerRow:
-            return "The assistant tried to delete a table's header row, which every table needs."
+            return "Insert or delete body rows starting at row 1. Use setCell to edit the header at row 0."
         case .selectionNotUnique:
             return "Select a unique passage in Source and request the edit again."
         case .outsideSelection:
@@ -282,7 +282,8 @@ enum AIDocumentOperations {
         // row *below* the one the model meant.
         case "inserttablerow", "addrow":
             let at = try integer("at")
-            return [.insertTableRow(block: try blockID(), at: at > 0 ? at - 1 : 0)]
+            guard at > 0 else { throw AIOperationError.headerRow }
+            return [.insertTableRow(block: try blockID(), at: at - 1)]
 
         case "deletetablerow", "deleterow":
             let at = try integer("at")

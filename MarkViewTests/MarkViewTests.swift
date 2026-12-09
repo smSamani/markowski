@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import Security
 import UniformTypeIdentifiers
 import WebKit
 @testable import MarkView
@@ -142,6 +143,70 @@ final class MarkViewTests: XCTestCase {
         XCTAssertEqual(metadata.characterCount, sampleText.count)
         XCTAssertGreaterThan(metadata.wordCount, 5)
         XCTAssertEqual(metadata.fileExtension, "md")
+    }
+
+    func testLegacyMigrationUsesAccessibleLoginKeychainAndKeepsDataOnFailure() throws {
+        let suite = "MarkowskiReview-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = "fixture"
+        let value = "synthetic-credential"
+        let encoded = Data(value.utf8).base64EncodedString()
+        defaults.set(encoded, forKey: "secure_fixture")
+        var locked = true
+        var writes = 0
+        let service = KeychainService(defaults: defaults, readItem: { query, _ in
+            let protected = (query as NSDictionary)[kSecUseDataProtectionKeychain] as? Bool
+            return protected == true ? errSecNotAvailable : errSecItemNotFound
+        }, addItem: { attributes, _ in
+            writes += 1
+            XCTAssertEqual((attributes as NSDictionary)[kSecUseDataProtectionKeychain] as? Bool, false)
+            return locked ? errSecInteractionNotAllowed : errSecSuccess
+        })
+        XCTAssertThrowsError(try service.loadKey(forAccount: account))
+        XCTAssertEqual(defaults.string(forKey: "secure_fixture"), encoded)
+        locked = false
+        XCTAssertEqual(try service.loadKey(forAccount: account), value)
+        XCTAssertNil(defaults.object(forKey: "secure_fixture"))
+        XCTAssertEqual(writes, 2)
+    }
+
+    func testDeniedKeychainAccessDoesNotUseLegacyCredentials() throws {
+        let suite = "MarkowskiReview-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("synthetic".utf8).base64EncodedString(), forKey: "secure_fixture")
+        let service = KeychainService(defaults: defaults, readItem: { _, _ in errSecUserCanceled },
+                                      addItem: { _, _ in XCTFail("Unexpected migration"); return errSecSuccess })
+        XCTAssertNil(service.getKey(forAccount: "fixture"))
+        XCTAssertNotNil(defaults.string(forKey: "secure_fixture"))
+    }
+
+    func testAnthropicTextHistoryKeepsImageTurnWithoutForwardingAttachmentData() {
+        let image = AIImageAttachment(fileName: "private-filename", mimeType: "image/png",
+                                      data: Data([1, 2]), pixelSize: .zero, thumbnail: nil)
+        let history = [
+            AIMessage(sender: .assistant, content: "orphan"),
+            AIMessage(sender: .user, content: "   ", attachments: [image]),
+            AIMessage(sender: .assistant, content: "First reply"),
+            AIMessage(sender: .user, content: ""),
+            AIMessage(sender: .assistant, content: "Second reply"),
+            AIMessage(sender: .user, content: "Follow up")
+        ]
+        let messages = AnthropicProvider.messages(history: history, prompt: "New question")
+        XCTAssertEqual(messages.compactMap { $0["role"] }, ["user", "assistant", "user"])
+        XCTAssertEqual(messages.first?["content"], "[Earlier image attachment omitted from text history.]")
+        XCTAssertEqual(messages[1]["content"], "First reply\n\nSecond reply")
+        XCTAssertEqual(messages.last?["content"], "Follow up\n\nNew question")
+    }
+
+    @MainActor
+    func testApplicationMenuRegistersEachUtilityCommandOnce() throws {
+        let main = try XCTUnwrap(NSApp.mainMenu)
+        let titles = main.items.flatMap { $0.submenu?.items.map(\.title) ?? [] }
+        for title in ["Check for Updates…", "Keyboard Shortcuts…"] {
+            XCTAssertEqual(titles.filter { $0 == title }.count, 1, title)
+        }
     }
 
     func testKeychainService() {

@@ -192,7 +192,7 @@ enum AIPromptBuilder {
         - If the user asks to create, add, insert, write, generate, fix, format, translate, rewrite, or update content in the document, you MUST return "document_operations", not a refusal or a "chat_response" containing the would-be document.
         - Touch only the blocks that must change. A block you do not mention is left exactly as it is, so there is no need to repeat it.
         - Rewriting one paragraph is one "replaceBlock", not a copy of the document.
-        - Table row and column indices are 0-based; row 0 is the header row, for setCell, insertTableRow and deleteTableRow alike. The header row cannot be deleted. insertTableRow "at": N makes the new row row N.
+        - Table row and column indices are 0-based. Use setCell to edit row 0 (the header). insertTableRow and deleteTableRow accept only body rows, starting at 1. Insert at the last body row index plus one to append.
         - Several operations in one batch apply in the order written; several insertBlock operations after the same block appear in that same order.
 
         LOCATION RULES:

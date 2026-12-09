@@ -3,7 +3,21 @@ import Security
 
 final class KeychainService {
     static let shared = KeychainService()
-    private init() {}
+    private let defaults: UserDefaults
+    private let readItem: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    private let addItem: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+
+    init(defaults: UserDefaults = .standard,
+         readItem: @escaping (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching,
+         addItem: @escaping (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemAdd) {
+        self.defaults = defaults
+        self.readItem = readItem
+        self.addItem = addItem
+    }
+
+    private func unavailableStore(_ status: OSStatus) -> Bool {
+        [errSecMissingEntitlement, errSecNotAvailable, errSecNoSuchKeychain, errSecUnimplemented].contains(status)
+    }
 
     private let serviceName = "com.markview.app.apikeys"
 
@@ -45,38 +59,64 @@ final class KeychainService {
             }
             if protected && status == errSecMissingEntitlement { continue }
             try check(status)
-            UserDefaults.standard.removeObject(forKey: "secure_\(account)")
+            defaults.removeObject(forKey: "secure_\(account)")
             return
         }
     }
 
     func getKey(forAccount account: String) -> String? {
+        try? loadKey(forAccount: account)
+    }
+
+    /// A nil result means no credential exists. Settings surfaces locked
+    /// stores and migration errors separately and lets the user retry.
+    func loadKey(forAccount account: String) throws -> String? {
         let legacyName = "secure_\(account)"
+        var writableStores: [Bool] = []
+        var unavailable: OSStatus?
         for protected in [true, false] {
             var request = query(account, protected: protected)
             request[kSecReturnData as String] = true
             request[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?
-            let status = SecItemCopyMatching(request as CFDictionary, &result)
-            if status == errSecItemNotFound || (protected && status == errSecMissingEntitlement) { continue }
-            guard status == errSecSuccess, let data = result as? Data,
-                  let key = String(data: data, encoding: .utf8) else { return nil }
-            if UserDefaults.standard.object(forKey: legacyName) != nil {
-                UserDefaults.standard.removeObject(forKey: legacyName)
+            let status = readItem(request as CFDictionary, &result)
+            if status == errSecItemNotFound {
+                writableStores.append(protected)
+                continue
             }
+            if unavailableStore(status) {
+                if !protected || status != errSecMissingEntitlement { unavailable = status }
+                continue
+            }
+            try check(status)
+            guard let data = result as? Data, let key = String(data: data, encoding: .utf8) else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
+            }
+            defaults.removeObject(forKey: legacyName)
             return key
         }
 
-        // Older builds stored base64 in preferences on a Keychain failure.
-        // Keep that legacy entry recoverable until its migration succeeds.
-        guard let encoded = UserDefaults.standard.string(forKey: legacyName),
-              let data = Data(base64Encoded: encoded), let key = String(data: data, encoding: .utf8) else { return nil }
-        do {
-            try saveKey(key, forAccount: account)
-            return key
-        } catch {
+        guard let encoded = defaults.string(forKey: legacyName) else {
+            if let unavailable { try check(unavailable) }
             return nil
         }
+        guard let data = Data(base64Encoded: encoded), !data.isEmpty,
+              let key = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
+        }
+        // Add only. A concurrent save may have created a newer item after
+        // the lookup. Leave it intact and retry the lookup on the next call.
+        for protected in writableStores {
+            var item = query(account, protected: protected)
+            item[kSecValueData as String] = data
+            if protected { item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock }
+            let status = addItem(item as CFDictionary, nil)
+            if unavailableStore(status) { unavailable = status; continue }
+            try check(status)
+            defaults.removeObject(forKey: legacyName)
+            return key
+        }
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(unavailable ?? errSecNotAvailable))
     }
 
     func deleteKey(forAccount account: String) throws {
@@ -85,6 +125,6 @@ final class KeychainService {
             if status == errSecItemNotFound || (protected && status == errSecMissingEntitlement) { continue }
             try check(status)
         }
-        UserDefaults.standard.removeObject(forKey: "secure_\(account)")
+        defaults.removeObject(forKey: "secure_\(account)")
     }
 }
