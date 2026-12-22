@@ -1,9 +1,10 @@
-# Markowski 1.0.2
+# Markowski 1.0.3
 
 ## ✨ What’s New
 
-- **Edit a section directly in Editor.** Select a heading and paragraphs, then ask Markowski to turn a sequence into a Mermaid flowchart. Markowski matches the visible text to its original Markdown, including bold text and blank lines, and preserves the surrounding source.
-- **Review changes before applying them.** The assistant shows an edit summary only after validating that the proposal changes the document and stays within your selection. Failed edits no longer appear as successful replies.
+- **Go straight to a search result.** Press ⌘F in Editor, Preview or Source. Use ⌘G and ⇧⌘G to move between matches. Find recognizes Persian and Arabic forms of ی and ک, and Preview follows phrases across bold or italic text.
+- **Paste photos into chat.** Paste a screenshot or copy image files from Finder. You can also use **Attach → Image**. A photo icon identifies models that accept images. Retrying a request keeps its images.
+- **Spend less time waiting in long documents.** Find calculates line numbers in one pass. Source waits for a pause in typing before highlighting Markdown, and the assistant avoids repeated Keychain checks while you type.
 
 ## 🍎 Install or upgrade
 
