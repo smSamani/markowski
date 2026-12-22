@@ -74,9 +74,12 @@ its models are omitted from the picker rather than shown as an empty provider.
 `MockAIProvider` remains an internal test fixture; its development-only
 models are not exposed in the user-facing picker.
 
-Image attachments travel from the composer through `AIService.sendMessage`;
-Gemini serializes them as `inline_data`, while OpenAI uses data-URL
-`image_url` content parts.
+The composer and service check image support before sending. Gemini uses
+`inline_data`, OpenAI and compatible providers use `image_url`, and
+Anthropic uses base64 image blocks. Catalogs can advertise support via
+[Anthropic model capabilities](https://platform.claude.com/docs/en/api/models/list)
+or [OpenRouter input modalities](https://openrouter.ai/docs/guides/overview/models).
+Compatible and Anthropic adapters keep omission markers for earlier image turns.
 
 # Request lifecycle
 

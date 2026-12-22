@@ -167,6 +167,7 @@ struct AIAssistantSidebar: View {
     @State private var inputPrompt = ""
     @State private var selectionOnly = false
     @State private var lastPrompt = ""
+    @State private var lastImages: [AIImageAttachment] = []
     @State private var pinnedContext: PromptContext?
     @State private var composerFocusToken: UUID?
     @State private var isModelPickerPresented = false
@@ -264,9 +265,13 @@ struct AIAssistantSidebar: View {
             )
         }
         .font(.vazir(size: 13))
-        .onChange(of: selectionOnly) { _, _ in lastPrompt = "" }
+        .onChange(of: selectionOnly) { _, _ in
+            lastPrompt = ""
+            lastImages = []
+        }
         .onChange(of: aiService.currentSessionID) { _, _ in
             lastPrompt = ""
+            lastImages = []
             pinnedContext = nil
         }
         .onChange(of: externalSelection, initial: true) { _, selection in
@@ -488,6 +493,10 @@ struct AIAssistantSidebar: View {
 
                                     Spacer(minLength: 8)
 
+                                    if AIModelCatalog.supportsImages(model) {
+                                        Image(systemName: "photo")
+                                            .accessibilityLabel("Accepts images")
+                                    }
                                     if aiService.selectedModel?.id == model.id {
                                         Image(systemName: "checkmark")
                                             .font(.vazir(size: 11, weight: .semibold))
@@ -896,10 +905,11 @@ struct AIAssistantSidebar: View {
     private var streamingView: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
-                if aiService.streamingPreview.isEmpty {
+                let preview = aiService.streamingPreview
+                if preview.isEmpty {
                     ThinkingRow(reduceMotion: reduceMotion)
                 } else {
-                    StreamingTextView(fullText: aiService.streamingPreview, isGenerating: true)
+                    StreamingTextView(fullText: preview, isGenerating: true)
                 }
 
                 // A rewrite streams the whole document into the envelope, which
@@ -924,8 +934,9 @@ struct AIAssistantSidebar: View {
             Text(message)
                 .font(.vazir(size: 12))
                 .foregroundStyle(.secondary)
-            if !lastPrompt.isEmpty {
-                Button("Try Again") { submitPrompt(lastPrompt) }
+            if !lastPrompt.isEmpty || !lastImages.isEmpty {
+                Button("Try Again") { submitPrompt(lastPrompt, images: lastImages) }
+                    .disabled(!lastImages.isEmpty && !supportsImageInput)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -1022,6 +1033,11 @@ struct AIAssistantSidebar: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if !attachments.isEmpty {
                         attachmentStrip
+                        if !supportsImageInput && !attachedImages.isEmpty {
+                            Label("Choose a model marked with a photo to send images.", systemImage: "photo")
+                                .font(.vazir(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     PromptEditor(
@@ -1029,9 +1045,7 @@ struct AIAssistantSidebar: View {
                         focusToken: composerFocusToken,
                         onSubmit: submitCurrentPrompt,
                         onPasteLongText: capturePastedText,
-                        onPasteImage: { image in
-                            loadImage(from: image, fileName: "Pasted image.png")
-                        }
+                        onPasteImage: { loadImage($0) }
                     )
                     .frame(height: promptFieldHeight, alignment: .top)
                     .frame(height: promptFieldHeight, alignment: .topLeading)
@@ -1048,7 +1062,6 @@ struct AIAssistantSidebar: View {
                         } label: {
                             Label("Image…", systemImage: "photo")
                         }
-                        .disabled(!supportsImageInput)
 
                         Button {
                             attachTextFile()
@@ -1122,7 +1135,7 @@ struct AIAssistantSidebar: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isDropTargeted)
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
                 loadDroppedImages(from: providers)
             }
         }
@@ -1220,7 +1233,10 @@ struct AIAssistantSidebar: View {
     private var canSubmitPrompt: Bool {
         // A half-decoded image would be sent as nothing, so hold the send
         // button until every attachment has resolved.
-        guard !isPreparingAttachment, !selectionOnly || (pinnedContext?.source == .document && attachments.isEmpty) else { return false }
+        guard !aiService.isRequestInFlight, !isPreparingAttachment,
+              supportsImageInput || attachedImages.isEmpty,
+              !attachments.contains(where: { if case .failed = $0 { return true }; return false }),
+              !selectionOnly || (pinnedContext?.source == .document && attachments.isEmpty) else { return false }
         let hasSendableAttachment = attachments.contains { attachment in
             switch attachment {
             case .image, .pastedText, .textFile, .document: return true
@@ -1279,51 +1295,22 @@ struct AIAssistantSidebar: View {
 
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
-            loadImage(from: url)
+            loadImage(.file(url))
         }
     }
 
     /// Every image path — panel, drag, clipboard — goes through here so the
     /// loading chip, the failure chip, and ordering behave identically.
-    private func loadImage(from url: URL) {
-        let placeholderID = UUID()
-        let name = url.lastPathComponent
-        appendAttachment(.loadingImage(id: placeholderID, fileName: name))
-
+    private func loadImage(_ input: ImageAttachmentLoader.Input, replacing placeholder: UUID? = nil) {
+        let id = placeholder ?? UUID()
+        if placeholder == nil { appendAttachment(.loadingImage(id: id, fileName: input.name)) }
         Task {
             do {
-                let attachment = try await ImageAttachmentLoader.load(from: url)
-                replaceAttachment(id: placeholderID, with: .image(attachment))
+                let attachment = try await ImageAttachmentLoader.load(input)
+                replaceAttachment(id: id, with: .image(attachment))
             } catch {
-                replaceAttachment(
-                    id: placeholderID,
-                    with: .failed(
-                        id: placeholderID,
-                        fileName: name,
-                        message: (error as? LocalizedError)?.errorDescription ?? "Couldn’t attach"
-                    )
-                )
-            }
-        }
-    }
-
-    private func loadImage(from image: NSImage, fileName: String) {
-        let placeholderID = UUID()
-        appendAttachment(.loadingImage(id: placeholderID, fileName: fileName))
-
-        Task {
-            do {
-                let attachment = try await ImageAttachmentLoader.load(from: image, fileName: fileName)
-                replaceAttachment(id: placeholderID, with: .image(attachment))
-            } catch {
-                replaceAttachment(
-                    id: placeholderID,
-                    with: .failed(
-                        id: placeholderID,
-                        fileName: fileName,
-                        message: (error as? LocalizedError)?.errorDescription ?? "Couldn’t attach"
-                    )
-                )
+                replaceAttachment(id: id, with: .failed(id: id, fileName: input.name,
+                    message: error.localizedDescription))
             }
         }
     }
@@ -1367,10 +1354,10 @@ struct AIAssistantSidebar: View {
 
     /// Every document path — panel, drag — goes through here, so the loading
     /// chip, the failure chip, and ordering behave identically.
-    private func loadDocument(from url: URL) {
-        let placeholderID = UUID()
+    private func loadDocument(from url: URL, replacing placeholder: UUID? = nil) {
+        let placeholderID = placeholder ?? UUID()
         let name = url.lastPathComponent
-        appendAttachment(.loadingDocument(id: placeholderID, fileName: name))
+        if placeholder == nil { appendAttachment(.loadingDocument(id: placeholderID, fileName: name)) }
 
         Task {
             do {
@@ -1419,22 +1406,34 @@ struct AIAssistantSidebar: View {
     /// reported rather than ignored, so a drag never just does nothing.
     private func loadDroppedImages(from providers: [NSItemProvider]) -> Bool {
         var acceptedAny = false
-        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+        for provider in providers {
+            let file = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            guard file || provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { continue }
             acceptedAny = true
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
+            let id = UUID()
+            let name = provider.suggestedName ?? (file ? "Dropped file" : "Dropped image")
+            // Reserve the slot before requesting data. An immediate Return
+            // must not send the prompt before the drop has finished.
+            appendAttachment(file ? .loadingDocument(id: id, fileName: name) : .loadingImage(id: id, fileName: name))
+            let type = file ? UTType.fileURL : UTType.image
+            provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
                 Task { @MainActor in
-                    if ImageAttachmentLoader.isSupported(url: url) {
-                        loadImage(from: url)
-                    } else if DocumentTextExtractor.isSupported(url: url) {
-                        loadDocument(from: url)
-                    } else {
-                        appendAttachment(.failed(
-                            id: UUID(),
-                            fileName: url.lastPathComponent,
-                            message: "That file type can’t be read as text."
-                        ))
+                    if let data, !file {
+                        loadImage(.bytes(data, name: name), replacing: id)
+                        return
                     }
+                    if let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
+                        if ImageAttachmentLoader.isSupported(url: url) {
+                            loadImage(.file(url), replacing: id)
+                            return
+                        }
+                        if DocumentTextExtractor.isSupported(url: url) {
+                            loadDocument(from: url, replacing: id)
+                            return
+                        }
+                    }
+                    replaceAttachment(id: id, with: .failed(id: id, fileName: name,
+                        message: error?.localizedDescription ?? "Couldn’t read this attachment."))
                 }
             }
         }
@@ -1693,6 +1692,7 @@ struct AIAssistantSidebar: View {
         let effectiveContext = context ?? pinnedContext
         guard !selectionOnly || (effectiveContext?.source == .document && images.isEmpty && attachments.isEmpty) else { return }
         lastPrompt = prompt
+        lastImages = images
 
         // Only a *document* selection may be handed over as `selectedText`:
         // that parameter tells the model to confine its edit to that passage,
@@ -1755,7 +1755,7 @@ private struct PromptEditor: NSViewRepresentable {
     /// Called instead of inserting, when a paste is long enough to bury the
     /// prompt. Returning the text to the composer keeps it out of the field.
     var onPasteLongText: ((String) -> Void)?
-    var onPasteImage: ((NSImage) -> Void)?
+    var onPasteImage: ((ImageAttachmentLoader.Input) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -1794,8 +1794,7 @@ private struct PromptEditor: NSViewRepresentable {
         )
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = context.coordinator
-        textView.onSubmit = { [weak coordinator = context.coordinator, weak textView] in
-            textView?.window?.makeFirstResponder(nil)
+        textView.onSubmit = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
         }
         textView.onPasteLongText = { [weak coordinator = context.coordinator] text in
@@ -1822,8 +1821,7 @@ private struct PromptEditor: NSViewRepresentable {
         context.coordinator.parent = self
 
         guard let textView = nsView.documentView as? PromptTextView else { return }
-        textView.onSubmit = { [weak coordinator = context.coordinator, weak textView] in
-            textView?.window?.makeFirstResponder(nil)
+        textView.onSubmit = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
         }
         textView.onPasteLongText = { [weak coordinator = context.coordinator] pasted in
@@ -1907,10 +1905,10 @@ private struct PromptEditor: NSViewRepresentable {
     }
 }
 
-private final class PromptTextView: NSTextView {
+final class PromptTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onPasteLongText: ((String) -> Void)?
-    var onPasteImage: ((NSImage) -> Void)?
+    var onPasteImage: ((ImageAttachmentLoader.Input) -> Void)?
     var placeholder = "" {
         didSet { needsDisplay = true }
     }
@@ -1939,10 +1937,7 @@ private final class PromptTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
 
-        if let image = pastedImage(from: pasteboard), let onPasteImage {
-            onPasteImage(image)
-            return
-        }
+        if pasteImages(from: pasteboard) { return }
 
         if let pasted = pasteboard.string(forType: .string),
            PromptAttachmentLimits.shouldBecomeChip(pasted),
@@ -1958,20 +1953,17 @@ private final class PromptTextView: NSTextView {
         paste(sender)
     }
 
-    private func pastedImage(from pasteboard: NSPasteboard) -> NSImage? {
-        // A file copied in Finder arrives as a URL, not as image data.
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
-           let url = urls.first(where: { ImageAttachmentLoader.isSupported(url: $0) }),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        guard pasteboard.canReadItem(withDataConformingToTypes: [
-            NSPasteboard.PasteboardType.png.rawValue,
-            NSPasteboard.PasteboardType.tiff.rawValue
-        ]) else {
-            return nil
-        }
-        return NSImage(pasteboard: pasteboard)
+    // A plain NSTextView normally disables Paste for an image-only clipboard.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.fileURL] +
+            ImageAttachmentLoader.supportedTypes.map { NSPasteboard.PasteboardType($0.identifier) }
+    }
+
+    func pasteImages(from pasteboard: NSPasteboard) -> Bool {
+        guard let onPasteImage else { return false }
+        let inputs = ImageAttachmentLoader.pastedImages(from: pasteboard)
+        inputs.forEach(onPasteImage)
+        return !inputs.isEmpty
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1982,7 +1974,7 @@ private final class PromptTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
-        guard isReturn else {
+        guard isReturn, !hasMarkedText() else {
             super.keyDown(with: event)
             return
         }

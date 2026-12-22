@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+* Fixed Find navigation in Editor, Source and Preview, including Persian text and inline formatting. Reduced repeated indexing, highlighting and credential checks. Added ordered clipboard and file image handling, capability checks and image retries in chat.
+
 * Prepared Markowski 1.0.2 for the stable update channel.
 
 * Mapped pinned Editor selections to their original Markdown for assistant edits, including selection-only requests. Kept unvalidated edit summaries out of the transcript and added regression coverage for Persian Mermaid proposals.

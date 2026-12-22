@@ -10,12 +10,19 @@ final class AnthropicProvider: AIProvider {
         let (data, response) = try await URLSession.shared.data(for: request)
         try validate(response, data: data)
 
+        return try Self.decodeModels(data)
+    }
+
+    static func decodeModels(_ data: Data) throws -> [AIModel] {
         struct ModelsResponse: Decodable {
-            struct Item: Decodable { let id: String; let display_name: String? }
+            struct Feature: Decodable { let supported: Bool? }
+            struct Capabilities: Decodable { let image_input: Feature? }
+            struct Item: Decodable { let id: String; let display_name: String?; let capabilities: Capabilities? }
             let data: [Item]
         }
         return try JSONDecoder().decode(ModelsResponse.self, from: data).data
-            .map { AIModel(id: $0.id, displayName: $0.display_name ?? $0.id, provider: .anthropic) }
+            .map { AIModel(id: $0.id, displayName: $0.display_name ?? $0.id, provider: .anthropic,
+                           acceptsImageInput: $0.capabilities?.image_input?.supported) }
             .filter { AIModelCatalog.isUsableTextModel($0.id) }
     }
 
@@ -39,12 +46,12 @@ final class AnthropicProvider: AIProvider {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    guard images.isEmpty else { throw AIProviderError.unsupportedImages(provider: providerType) }
+                    guard images.isEmpty || AIModelCatalog.supportsImages(model) else { throw AIProviderError.unsupportedImages(provider: providerType) }
                     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
                     request.httpMethod = "POST"
                     configure(&request, apiKey: apiKey)
 
-                    let messages = Self.messages(history: history, prompt: prompt)
+                    let messages = Self.messages(history: history, prompt: prompt, images: images)
                     request.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": model.id,
                         // The system prompt carries the whole document and is
@@ -107,8 +114,20 @@ final class AnthropicProvider: AIProvider {
         }
     }
 
-    /// This adapter is text-only. Preserve historical image turns without
-    /// forwarding their bytes to a provider selected later in the chat.
+    /// Only attach bytes explicitly included with this request. Historical
+    /// turns keep their text and an omission marker across provider changes.
+    static func messages(history: [AIMessage], prompt: String, images: [AIImageAttachment]) -> [[String: Any]] {
+        var turns: [[String: Any]] = messages(history: history, prompt: prompt)
+        guard !images.isEmpty else { return turns }
+        let text = turns.last?["role"] as? String == "user" ? turns.removeLast()["content"] as? String : nil
+        var parts: [[String: Any]] = images.map { image in
+            ["type": "image", "source": ["type": "base64", "media_type": image.mimeType, "data": image.base64]]
+        }
+        if let text, !text.isEmpty { parts.append(["type": "text", "text": text]) }
+        turns.append(["role": "user", "content": parts])
+        return turns
+    }
+
     static func messages(history: [AIMessage], prompt: String) -> [[String: String]] {
         var result: [[String: String]] = []
         func append(role: String, text: String) {

@@ -10,13 +10,9 @@ generated: { by: claude-code/sonnet-5, at: 2026-08-12T00:00:00Z }
 
 # What it does
 
-A thin UI over [DocumentNavigator](../components/document-navigator.md)'s
-search state: binds to `searchQuery`, displays `searchMatches.count` and
-`selectedMatchIndex`, and calls `performSearch`, `nextMatch`, and
-`previousMatch`. Visibility is toggled via
-`DocumentNavigator.isSearchPresented` (wired to the app's Find command —
-see [AppCommands](../MarkView/Commands/AppCommands.swift)).
-
-All matching logic — building the regex, resolving line numbers,
-highlighting in both the source view and the preview — lives in
-`DocumentNavigator`, not here; this view is presentation only.
+The window's Find command presents the bar and focuses its field. Typing calls
+`setQuery` on [DocumentNavigator](../components/document-navigator.md).
+While the query runs, a progress indicator replaces the counter. The counter
+uses `matchCount` and `selectedMatchIndex` for the active view. Return moves
+forward, Shift+Return moves backward, and Escape cancels pending searches
+and clears highlights. The window also provides ⌘G and ⇧⌘G.

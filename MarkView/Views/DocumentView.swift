@@ -227,6 +227,7 @@ struct DocumentView: View {
         } message: {
             Text(proposalConflict ?? "")
         }
+        .focusedSceneValue(\.documentFind, navigator)
         .focusedSceneValue(\.documentZoom, DocumentZoomCommands(
             percent: zoomPercent, zoomIn: zoomIn, zoomOut: zoomOut,
             reset: zoomReset
@@ -294,6 +295,7 @@ struct DocumentView: View {
                         markdown: $document.text,
                         zoomLevel: zoomLevel,
                         onSelectionChange: { selection in
+                            guard !navigator.isRevealingMatch else { return }
                             documentSelection = selection.map { PromptContext(source: .document, text: $0, fromEditor: true) }
                         },
                         onAssistantRequest: { selection in
@@ -357,6 +359,9 @@ struct DocumentView: View {
                         },
                         onWebViewReady: { webView in
                             navigator.attachPreview(webView)
+                        },
+                        onRendered: { webView in
+                            navigator.previewRendered(webView)
                         }
                     )
                     .id(refreshTrigger)
@@ -385,6 +390,7 @@ struct DocumentView: View {
                             zoomLevel: zoomLevel,
                             navigator: navigator,
                             onTextSelected: { selection in
+                                guard !navigator.isRevealingMatch else { return }
                                 documentSelection = selection.map { PromptContext(source: .document, text: $0) }
                             }
                         )
@@ -394,9 +400,9 @@ struct DocumentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if navigator.isSearchPresented {
-                FindBarView(navigator: navigator, documentText: document.text) {
+                FindBarView(navigator: navigator) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        navigator.isSearchPresented = false
+                        navigator.closeSearch()
                     }
                 }
                 .padding(.top, 12)
@@ -417,22 +423,6 @@ struct DocumentView: View {
         ZStack {
             Button("Zoom In") { zoomIn() }
                 .keyboardShortcut("=")
-                .hidden()
-
-            Button("") {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                    navigator.isSearchPresented = true
-                }
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .hidden()
-
-            Button("") { navigator.nextMatch() }
-                .keyboardShortcut("g", modifiers: .command)
-                .hidden()
-
-            Button("") { navigator.previousMatch() }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
                 .hidden()
 
             Button("") {
@@ -1038,8 +1028,10 @@ struct DocumentView: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard persianScanToken == token else { return }
 
-            let issues = PersianTextAnalyzer.analyze(scope)
-            let digits = PersianTextTools.digitCounts(in: scope)
+            let (issues, digits) = await Task.detached(priority: .utility) {
+                (PersianTextAnalyzer.analyze(scope), PersianTextTools.digitCounts(in: scope))
+            }.value
+            guard showFormatSidebar, persianScanToken == token else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 persianIssues = issues
                 persianDigitCounts = digits

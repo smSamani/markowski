@@ -66,14 +66,13 @@ struct SourceView: NSViewRepresentable {
         context.coordinator.parent = self
 
         guard let textView = nsView.documentView as? NSTextView else { return }
-        navigator?.sourceTextView = textView
-        navigator?.sourceViewReady()
 
         let fontChanged = context.coordinator.lastFontSize != fontSize
         if textView.string != text || fontChanged {
             updateTextView(textView, with: text, fontSize: fontSize)
+            nsView.verticalRulerView?.needsDisplay = true
         }
-        nsView.verticalRulerView?.needsDisplay = true
+        navigator?.attachSource(textView)
     }
 
     private func updateTextView(_ textView: NSTextView, with text: String, fontSize: CGFloat) {
@@ -102,6 +101,7 @@ struct SourceView: NSViewRepresentable {
         weak var lineNumberRuler: LineNumberRulerView?
         var isUpdatingText = false
         var lastFontSize: CGFloat?
+        private var highlighting: Task<Void, Never>?
 
         init(_ parent: SourceView) {
             self.parent = parent
@@ -111,7 +111,12 @@ struct SourceView: NSViewRepresentable {
             guard !isUpdatingText, let textView else { return }
 
             parent.text = textView.string
-            rehighlight(textView)
+            highlighting?.cancel()
+            highlighting = Task { @MainActor [weak self, weak textView] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let self, let textView, !Task.isCancelled, !textView.hasMarkedText() else { return }
+                self.rehighlight(textView)
+            }
             lineNumberRuler?.needsDisplay = true
         }
 
@@ -359,16 +364,39 @@ private enum MarkdownSyntaxHighlighter {
 
 final class LineNumberRulerView: NSRulerView {
     weak var textView: NSTextView?
+    private var lineStarts = [0]
 
     init(textView: NSTextView) {
         self.textView = textView
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         self.clientView = textView
         self.ruleThickness = 44
+        NotificationCenter.default.addObserver(self, selector: #selector(storageChanged(_:)),
+            name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
     }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // Extend the line index only as far as the visible region. When text
+    // changes, preserve all complete lines preceding the edited boundary.
+    @objc private func storageChanged(_ notification: Notification) {
+        guard let storage = notification.object as? NSTextStorage,
+              storage.editedMask.contains(.editedCharacters) else { return }
+        let first = lineIndex(at: max(0, storage.editedRange.location - 1))
+        lineStarts.removeSubrange((first + 1)...)
+        needsDisplay = true
+    }
+
+    private func lineIndex(at offset: Int) -> Int {
+        var low = 0
+        var high = lineStarts.count
+        while low + 1 < high {
+            let mid = (low + high) / 2
+            if lineStarts[mid] <= offset { low = mid } else { high = mid }
+        }
+        return low
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
@@ -384,11 +412,13 @@ final class LineNumberRulerView: NSRulerView {
         let characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
 
         let string = textView.string as NSString
-        var lineNumber = 1
-
-        string.enumerateSubstrings(in: NSRange(location: 0, length: characterRange.location), options: [.byLines, .substringNotRequired]) { _, _, _, _ in
-            lineNumber += 1
+        guard characterRange.length > 0, characterRange.location < string.length else { return }
+        while let start = lineStarts.last, start < characterRange.location {
+            let end = NSMaxRange(string.lineRange(for: NSRange(location: start, length: 0)))
+            guard end > start, end <= characterRange.location else { break }
+            lineStarts.append(end)
         }
+        var lineNumber = lineIndex(at: characterRange.location) + 1
 
         let font = NSFont.monospacedSystemFont(ofSize: (textView.font?.pointSize ?? 13) * 0.85, weight: .regular)
         let attributes: [NSAttributedString.Key: Any] = [
@@ -396,15 +426,9 @@ final class LineNumberRulerView: NSRulerView {
             .foregroundColor: NSColor.secondaryLabelColor
         ]
 
-        var selectedLineNumber = -1
-        let selectedRange = textView.selectedRange()
-        if selectedRange.location != NSNotFound && selectedRange.location <= string.length {
-            var count = 1
-            string.enumerateSubstrings(in: NSRange(location: 0, length: selectedRange.location), options: [.byLines, .substringNotRequired]) { _, _, _, _ in
-                count += 1
-            }
-            selectedLineNumber = count
-        }
+        let selection = textView.selectedRange()
+        let selectedLine = selection.location <= string.length
+            ? string.lineRange(for: NSRange(location: selection.location, length: 0)) : nil
 
         string.enumerateSubstrings(in: characterRange, options: [.byLines, .substringNotRequired]) { _, substringRange, _, _ in
             let glyphIndex = layoutManager.glyphIndexForCharacter(at: substringRange.location)
@@ -417,7 +441,7 @@ final class LineNumberRulerView: NSRulerView {
 
             let currentAttrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: lineNumber == selectedLineNumber ? NSColor.labelColor : NSColor.secondaryLabelColor
+                .foregroundColor: selectedLine.map { NSLocationInRange(substringRange.location, $0) } == true ? NSColor.labelColor : NSColor.secondaryLabelColor
             ]
             label.draw(at: NSPoint(x: x, y: y), withAttributes: currentAttrs)
             lineNumber += 1

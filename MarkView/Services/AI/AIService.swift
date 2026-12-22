@@ -29,6 +29,10 @@ final class AIService: ObservableObject {
     @Published private var modelPreferenceRevision = 0
     let tokenUsageStore: AITokenUsageStore
     private let providerOverrides: [AIProviderType: AIProvider]
+    // SwiftUI queries these flags while typing and streaming. Only cache
+    // availability. Every actual request still loads its key from Keychain.
+    private var keyPresence: [AIProviderType: Bool] = [:]
+    private var refreshGeneration = 0
     private let credential: (AIProviderType) -> String
 
     /// Where the conversations live between launches. Injectable so a test can
@@ -186,8 +190,13 @@ final class AIService: ObservableObject {
             forName: AIModelPreferences.didChange,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] note in
+            let credentialsChanged = note.object is AIProviderType
             Task { @MainActor in
+                if credentialsChanged {
+                    await self?.refreshModels()
+                    return
+                }
                 self?.modelPreferenceRevision += 1
                 self?.repairSelectedModelAfterPreferenceChange()
             }
@@ -203,9 +212,11 @@ final class AIService: ObservableObject {
     var modelPickerModels: [AIModel] {
         _ = modelPreferenceRevision
         return configuredProviderTypes
-            .filter { !apiKey(for: $0).isEmpty }
-            .flatMap { modelsByProvider[$0] ?? [] }
-            .filter(AIModelPreferences.isEnabled)
+            .filter { hasKey(for: $0) }
+            .flatMap { provider -> [AIModel] in
+                let enabled = AIModelPreferences.enabledIDs(for: provider)
+                return (modelsByProvider[provider] ?? []).filter { enabled.contains($0.id) }
+            }
     }
 
     private func provider(for type: AIProviderType) -> AIProvider {
@@ -221,7 +232,13 @@ final class AIService: ObservableObject {
     }
 
     private func apiKey(for type: AIProviderType) -> String {
-        credential(type)
+        let key = credential(type)
+        keyPresence[type] = !key.isEmpty
+        return key
+    }
+
+    private func hasKey(for type: AIProviderType) -> Bool {
+        keyPresence[type] ?? !apiKey(for: type).isEmpty
     }
 
     var configuredProviderTypes: [AIProviderType] {
@@ -234,7 +251,7 @@ final class AIService: ObservableObject {
                 return true
             }
 
-            return !apiKey(for: provider).isEmpty
+            return hasKey(for: provider)
         }
     }
 
@@ -248,7 +265,7 @@ final class AIService: ObservableObject {
     /// Non-nil when the provider a request would use has no key yet.
     var missingKeyProvider: AIProviderType? {
         let type = requestProviderType
-        guard type != .mock, apiKey(for: type).isEmpty else { return nil }
+        guard type != .mock, !hasKey(for: type) else { return nil }
         return type
     }
 
@@ -289,9 +306,13 @@ final class AIService: ObservableObject {
     }
 
     func refreshModels() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        keyPresence.removeAll()
         var refreshedModels: [AIProviderType: [AIModel]] = [:]
 
-        for providerType in configuredProviderTypes {
+        for providerType in AIProviderType.allCases where providerType != .mock {
+            guard generation == refreshGeneration else { return }
             let key = apiKey(for: providerType)
             guard providerType == .mock || !key.isEmpty else { continue }
 
@@ -304,12 +325,15 @@ final class AIService: ObservableObject {
             }
         }
 
+        guard generation == refreshGeneration else { return }
         modelsByProvider = refreshedModels
         availableModels = refreshedModels[activeProviderType] ?? []
 
         // A refresh must not silently move the user off the model they picked.
         let allModels = refreshedModels.values.flatMap { $0 }
-        if let current = selectedModel, allModels.contains(where: { $0.id == current.id && $0.provider == current.provider }) {
+        if let current = selectedModel,
+           let refreshed = allModels.first(where: { $0.id == current.id && $0.provider == current.provider }) {
+            if current != refreshed { selectedModel = refreshed }
             return
         }
 
@@ -360,6 +384,10 @@ final class AIService: ObservableObject {
         } else {
             selectedRange = nil
             transmittedText = documentText
+        }
+        if !images.isEmpty, selectedModel.map(AIModelCatalog.supportsImages) != true {
+            currentState = .failed("Choose a model with image input before sending these attachments.")
+            return nil
         }
         conversation.append(AIMessage(sender: .user, content: trimmedPrompt, attachments: images))
 

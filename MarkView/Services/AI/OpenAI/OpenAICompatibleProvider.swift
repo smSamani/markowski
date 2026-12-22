@@ -21,15 +21,28 @@ final class OpenAICompatibleProvider: AIProvider {
         let (data, response) = try await URLSession.shared.data(for: request)
         try validate(response, data: data)
 
+        return try decodeModels(data)
+    }
+
+    func decodeModels(_ data: Data) throws -> [AIModel] {
         struct ModelsResponse: Decodable {
-            struct Item: Decodable { let id: String }
+            struct Architecture: Decodable {
+                let input_modalities: [String]?
+                let output_modalities: [String]?
+            }
+            struct Item: Decodable { let id: String; let architecture: Architecture? }
             let data: [Item]?
         }
         let models = try JSONDecoder().decode(ModelsResponse.self, from: data).data ?? []
         return models
-            .map(\.id)
-            .filter(AIModelCatalog.isUsableTextModel)
-            .map { AIModel(id: $0, displayName: $0, provider: providerType) }
+            .filter { item in
+                if let outputs = item.architecture?.output_modalities, !outputs.contains("text") { return false }
+                let id = item.architecture?.input_modalities?.contains("image") == true
+                    ? item.id.lowercased().replacingOccurrences(of: "vision", with: "") : item.id
+                return AIModelCatalog.isUsableTextModel(id)
+            }
+            .map { AIModel(id: $0.id, displayName: $0.id, provider: providerType,
+                           acceptsImageInput: $0.architecture?.input_modalities?.contains("image")) }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 
@@ -53,6 +66,9 @@ final class OpenAICompatibleProvider: AIProvider {
         AsyncThrowingStream { continuation in
             let producer = Task {
                 do {
+                    guard images.isEmpty || AIModelCatalog.supportsImages(model) else {
+                        throw AIProviderError.unsupportedImages(provider: self.providerType)
+                    }
                     var request = self.request(path: "chat/completions", apiKey: apiKey)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -69,10 +85,11 @@ final class OpenAICompatibleProvider: AIProvider {
                     for message in history.suffix(6) {
                         messages.append([
                             "role": message.sender == .user ? "user" : "assistant",
-                            "content": message.content
+                            "content": message.attachments.isEmpty ? message.content
+                                : message.content + "\n[Earlier image attachment omitted from text history.]"
                         ])
                     }
-                    messages.append(["role": "user", "content": prompt])
+                    messages.append(["role": "user", "content": OpenAIProvider.content(text: prompt, images: images)])
 
                     var payload: [String: Any] = [
                         "model": model.id,

@@ -10,39 +10,19 @@ generated: { by: claude-code/sonnet-5, at: 2026-08-12T00:00:00Z }
 
 # What it does
 
-`AIService` wires together the three [AIProvider](ai-provider.md)
-implementations (`GeminiProvider`, `OpenAIProvider`, `MockAIProvider`)
-behind `activeProviderType`, and publishes:
+`AIService` manages provider adapters, conversations, request state, proposals
+and the model picker. It checks that a model supports current images before
+adding a turn to the transcript.
 
-- `availableModels` / `selectedModel`, refreshed from `fetchModels`
-  whenever the provider changes, persisted per-provider in
-  `UserDefaults` (`selectedAIModel_<providerRawValue>`). Gemini is exposed
-  through the fixed three-model catalog (`gemini-pro-latest`,
-  `gemini-flash-latest`, and `gemini-flash-lite-latest`) after a successful
-  connection. OpenAI results are reduced to text-capable model IDs; audio,
-  realtime, transcription, speech, image, embedding, moderation, and other
-  non-text model families are excluded.
-- `conversation: [AIMessage]`.
-- `currentState: AIRequestState` — see the state diagram in
-  [ai-assistant](/architecture/ai-assistant.md).
-- `activeProposal: AIEditProposal?`.
+# Model refresh
 
-# Model refresh gating
-
-`refreshModels()` short-circuits to an empty model list when the active
-provider is not `.mock` and its Keychain-stored API key is empty, so the
-UI can distinguish "no key configured" from "key configured but the
-provider call failed" (the latter also empties the list, but only after
-attempting the network call).
-
-`configuredProviderTypes` exposes only `.mock`, the active provider, and
-providers with a stored key. The model picker uses this list to avoid
-showing OpenAI or any other unconfigured provider at all.
-
-A refresh never moves the user off a model they picked: if `selectedModel`
-still exists in the refreshed catalog it is left alone, and only otherwise
-does the per-provider `UserDefaults` value (then the first available model)
-decide.
+The picker caches only the presence of credentials and reads the enabled
+model IDs once per provider. Saving, deleting or retrying a key in settings
+triggers a refresh. Each request retrieves the key again. Refresh skips
+unconfigured providers and the development mock. A newer refresh supersedes
+an older one. A selection that still exists keeps its provider and ID and
+receives refreshed capabilities. Otherwise the saved ID and then the first
+available model determine the selection.
 
 # The selected model picks the provider
 

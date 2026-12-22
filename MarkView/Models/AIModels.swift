@@ -74,6 +74,7 @@ struct AIModel: Identifiable, Hashable, Codable {
     let id: String
     let displayName: String
     let provider: AIProviderType
+    var acceptsImageInput: Bool? = nil
 
     /// Provider names are often much longer than the compact model label an
     /// inspector can comfortably display. Keep the full value for menus and
@@ -118,14 +119,15 @@ enum AIModelCatalog {
         AIModel(id: "gemini-flash-lite-latest", displayName: "gemini-flash-lite-latest", provider: .gemini)
     ]
 
-    /// Whether a model accepts image input. Sending an image to a text-only
-    /// model is a hard 400, so the composer hides the action instead.
+    /// Prefer the model's advertised capabilities when the catalog provides them.
     static func supportsImages(_ model: AIModel) -> Bool {
+        if let supported = model.acceptsImageInput { return supported }
         switch model.provider {
         case .gemini, .mock:
             return true
         case .openAI:
             let id = model.id.lowercased()
+            if id.hasPrefix("o3-mini") || id.hasPrefix("o1-mini") || id.hasPrefix("o1-preview") { return false }
             let visionFamilies = ["gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4"]
             return visionFamilies.contains { id.hasPrefix($0) }
         case .anthropic, .openRouter, .mistral, .groq, .xAI, .deepSeek:

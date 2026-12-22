@@ -475,6 +475,7 @@
       const contentDiv = document.getElementById('content');
       contentDiv.innerHTML = '';
       searchMatchElements = [];
+      currentSearchIndex = -1;
       initMermaid(isDarkMode);
 
       const ext = (fileExtension || '').toLowerCase().replace('.', '');
@@ -492,6 +493,7 @@
         decorateBlocks(contentDiv);
         openPendingBlockEditor(contentDiv);
       }
+      postToHost({action: 'rendered'});
     }
 
     /// After an insertion the new block should be ready to type into — that is
@@ -1260,73 +1262,90 @@
       return true;
     }
 
+    // One result may span multiple inline nodes (for example plain + bold).
     let searchMatchElements = [];
+    let currentSearchIndex = -1;
 
     function clearSearchHighlights() {
-      searchMatchElements.forEach((element) => {
-        const parent = element.parentNode;
-        if (!parent) return;
-        parent.replaceChild(document.createTextNode(element.textContent || ''), element);
-        parent.normalize();
-      });
-      searchMatchElements = [];
-    }
-
-    // Returns the number of matches highlighted, so callers can retry with a
-    // looser query rather than assuming the first one landed.
-    function highlightSearchMatches(query, currentIndex) {
-      clearSearchHighlights();
-      const normalized = (query || '').trim();
-      if (!normalized) return 0;
-
-      const walker = document.createTreeWalker(document.getElementById('content'), NodeFilter.SHOW_TEXT);
-      const textNodes = [];
-      let node;
-      while (node = walker.nextNode()) {
-        if (node.parentElement && !node.parentElement.closest('script, style, .mermaid, .mv-block-actions, .mv-gap, .mv-insert-menu')) {
-          textNodes.push(node);
+      const parents = new Set();
+      for (const group of searchMatchElements) {
+        for (const element of group) {
+          if (!element.parentNode) continue;
+          parents.add(element.parentNode);
+          element.replaceWith(document.createTextNode(element.textContent));
         }
       }
+      parents.forEach(parent => parent.normalize());
+      searchMatchElements = [];
+      currentSearchIndex = -1;
+    }
 
-      const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const expression = new RegExp(escaped, 'gi');
-      textNodes.forEach((textNode) => {
-        const source = textNode.nodeValue || '';
-        let cursor = 0;
-        let match;
-        const fragment = document.createDocumentFragment();
-        let didMatch = false;
+    function highlightSearchMatches(query, currentIndex) {
+      clearSearchHighlights();
+      const words = (query || '').split(/[\s\u200c]+/).filter(Boolean);
+      if (!words.length) return 0;
+      const pattern = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/[یيى]/g, '[یيى]').replace(/[کك]/g, '[کك]')).join('[\\s\\u200c]+');
+      const expression = new RegExp(pattern, 'gi');
+      const content = document.getElementById('content');
+      const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+      const blocks = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const parent = node.parentElement;
+        if (!parent || parent.closest('script, style, svg, button, textarea, [hidden], .mermaid, .mv-block-actions, .mv-gap, .mv-insert-menu, .mv-diagram-tools')) continue;
+        const block = parent.closest('p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .mv-block');
+        if (!block) continue;
+        if (blocks.at(-1)?.block !== block) blocks.push({block, nodes: []});
+        blocks.at(-1).nodes.push(node);
+      }
 
-        while ((match = expression.exec(source)) !== null) {
-          didMatch = true;
-          fragment.appendChild(document.createTextNode(source.slice(cursor, match.index)));
-          const mark = document.createElement('span');
-          mark.className = 'markview-search-match';
-          mark.textContent = match[0];
-          fragment.appendChild(mark);
-          searchMatchElements.push(mark);
-          cursor = match.index + match[0].length;
-          if (match[0].length === 0) expression.lastIndex += 1;
-        }
-
-        if (didMatch) {
-          fragment.appendChild(document.createTextNode(source.slice(cursor)));
-          textNode.parentNode.replaceChild(fragment, textNode);
-        }
+      for (const {nodes} of blocks) {
+        const text = nodes.map(node => node.data).join('');
         expression.lastIndex = 0;
-      });
+        let match = expression.exec(text);
+        let offset = 0;
+        let group;
+        for (const node of nodes) {
+          if (!match) break;
+          const end = offset + node.length;
+          const fragment = document.createDocumentFragment();
+          let cursor = 0;
+          while (match && match.index < end) {
+            if (match.index >= offset) {
+              group = [];
+              searchMatchElements.push(group);
+            }
+            const start = Math.max(0, match.index - offset);
+            if (start > cursor) fragment.append(node.data.slice(cursor, start));
+            cursor = Math.min(node.length, expression.lastIndex - offset);
+            const mark = document.createElement('span');
+            mark.className = 'markview-search-match';
+            mark.textContent = node.data.slice(start, cursor);
+            fragment.append(mark);
+            group.push(mark);
+            if (expression.lastIndex > end) break;
+            match = expression.exec(text);
+          }
+          if (cursor) {
+            if (cursor < node.length) fragment.append(node.data.slice(cursor));
+            node.replaceWith(fragment);
+          }
+          offset = end;
+        }
+      }
 
       setCurrentSearchMatch(currentIndex || 0);
       return searchMatchElements.length;
     }
 
     function setCurrentSearchMatch(index) {
-      searchMatchElements.forEach((element) => element.classList.remove('markview-search-current'));
       if (!searchMatchElements.length) return;
-      const safeIndex = Math.max(0, Math.min(index, searchMatchElements.length - 1));
-      const current = searchMatchElements[safeIndex];
-      current.classList.add('markview-search-current');
-      current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      searchMatchElements[currentSearchIndex]?.forEach(el => el.classList.remove('markview-search-current'));
+      currentSearchIndex = Math.max(0, Math.min(index, searchMatchElements.length - 1));
+      const group = searchMatchElements[currentSearchIndex];
+      group.forEach(el => el.classList.add('markview-search-current'));
+      group[0].scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
     }
 
     // A quote from the AI is matched against *rendered* text, so it can miss

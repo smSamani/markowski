@@ -139,6 +139,7 @@ struct RendererWebView: NSViewRepresentable {
     /// A rendered diagram the user asked to take out of the app.
     var onExportDiagram: ((DiagramExport) -> Void)? = nil
     var onWebViewReady: ((WKWebView) -> Void)? = nil
+    var onRendered: ((WKWebView) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -266,7 +267,6 @@ struct RendererWebView: NSViewRepresentable {
             lastRenderedIsDark = nil
             lastRenderedZoom = nil
 
-            parent.onWebViewReady?(webView)
             if let pending = pendingRender {
                 pending()
                 pendingRender = nil
@@ -279,7 +279,9 @@ struct RendererWebView: NSViewRepresentable {
             if message.name == "markview",
                let body = message.body as? [String: Any],
                let action = body["action"] as? String {
-                if action == "switchToSource" {
+                if action == "rendered", let webView = message.webView {
+                    parent.onRendered?(webView)
+                } else if action == "switchToSource" {
                     DispatchQueue.main.async {
                         self.parent.onSwitchToSource()
                     }

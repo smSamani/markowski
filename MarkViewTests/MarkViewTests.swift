@@ -706,6 +706,75 @@ final class MarkViewTests: XCTestCase {
         XCTAssertTrue(item.summary.contains("2 lines"))
     }
 
+    @MainActor
+    func testPlainComposerPastesJPEGAndFinderFileInOrder() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let bitmap = try XCTUnwrap(makeTestImage(width: 48, height: 32).representations.first as? NSBitmapImageRep)
+        let jpeg = try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:]))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+        try jpeg.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let raw = NSPasteboardItem()
+        let jpegType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+        raw.setData(jpeg, forType: jpegType)
+        let finder = NSPasteboardItem()
+        finder.setString(file.absoluteString, forType: .fileURL)
+        finder.setData(jpeg, forType: jpegType)
+        XCTAssertTrue(board.writeObjects([raw, finder]))
+        let composer = PromptTextView(frame: .zero)
+        composer.isRichText = false
+        composer.string = "سؤال"
+        var inputs: [ImageAttachmentLoader.Input] = []
+        composer.onPasteImage = { inputs.append($0) }
+        XCTAssertTrue(composer.readablePasteboardTypes.contains(jpegType))
+        XCTAssertTrue(composer.pasteImages(from: board))
+        XCTAssertEqual(composer.string, "سؤال")
+        XCTAssertEqual(inputs.count, 2)
+        XCTAssertEqual(inputs.last?.name, file.lastPathComponent)
+        for input in inputs {
+            let image = try await ImageAttachmentLoader.load(input)
+            XCTAssertEqual(image.pixelSize, CGSize(width: 48, height: 32))
+            XCTAssertNotNil(NSImage(data: image.data))
+        }
+        board.clearContents()
+        board.setString("https://example.org/image.jpg", forType: .string)
+        XCTAssertFalse(composer.pasteImages(from: board))
+    }
+
+    func testImageCapabilitiesAndCurrentRequestPayload() throws {
+        let catalog = #"{"data":[{"id":"claude-test","capabilities":{"image_input":{"supported":true}}}]}"#
+        let model = try XCTUnwrap(AnthropicProvider.decodeModels(Data(catalog.utf8)).first)
+        XCTAssertTrue(AIModelCatalog.supportsImages(model))
+        let router = OpenAICompatibleProvider(providerType: .openRouter, baseURL: URL(fileURLWithPath: "/"))
+        let data = #"{"data":[{"id":"test/vision","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},{"id":"test/other","architecture":{"input_modalities":["image"],"output_modalities":["image"]}}]}"#
+        let models = try router.decodeModels(Data(data.utf8))
+        XCTAssertEqual(models.map(\.id), ["test/vision"])
+        XCTAssertTrue(AIModelCatalog.supportsImages(try XCTUnwrap(models.first)))
+        let image = AIImageAttachment(fileName: "test", mimeType: "image/png", data: Data([1, 2]),
+                                      pixelSize: .zero, thumbnail: nil)
+        let turns = AnthropicProvider.messages(history: [], prompt: "", images: [image])
+        let parts = try XCTUnwrap(turns.last?["content"] as? [[String: Any]])
+        XCTAssertEqual((parts.first?["source"] as? [String: String])?["data"], image.base64)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(turns))
+    }
+
+    @MainActor
+    func testComposerChecksReuseKeyPresenceAndRejectUnsupportedImage() {
+        var reads = 0
+        let service = AIService(credential: { _ in reads += 1; return "" })
+        service.selectedModel = AIModel(id: "text-only", displayName: "Text", provider: .anthropic)
+        for _ in 0..<12 { XCTAssertEqual(service.missingKeyProvider, .anthropic) }
+        XCTAssertEqual(reads, 1)
+        let image = AIImageAttachment(fileName: "test", mimeType: "image/png", data: Data([1]),
+                                      pixelSize: .zero, thumbnail: nil)
+        XCTAssertNil(service.sendMessage(prompt: "", documentText: "", selectedText: nil,
+                                         documentType: "md", fileURL: nil, images: [image]))
+        XCTAssertTrue(service.conversation.isEmpty)
+        guard case .failed = service.currentState else { return XCTFail("Image was discarded silently") }
+    }
+
     func testImageLoaderDownscalesOversizedImages() async throws {
         let oversized = makeTestImage(width: 3200, height: 1600)
         let attachment = try await ImageAttachmentLoader.load(from: oversized, fileName: "shot.png")
@@ -1368,6 +1437,49 @@ final class MarkViewTests: XCTestCase {
 
         navigator.nextMatch()
         XCTAssertEqual(navigator.selectedMatchIndex, 0)
+    }
+
+    @MainActor
+    func testFindUsesVisibleEditorAndSourceRangesAndWraps() {
+        let navigator = DocumentNavigator()
+        let source = NSTextView(frame: .zero)
+        let editor = NSTextView(frame: .zero)
+        source.string = "🙂 **نقطه شروع**\n# نقطه شروع"
+        editor.string = "🙂 نقطه شروع\nنقطه شروع"
+        navigator.attachCanvas(editor)
+        navigator.performSearch(query: "نقطه شروع", in: source.string)
+        XCTAssertEqual(navigator.matchCount, 2)
+        XCTAssertEqual(editor.selectedRange(), (editor.string as NSString).range(of: "نقطه شروع"))
+        navigator.previousMatch()
+        XCTAssertEqual(editor.selectedRange(), (editor.string as NSString).range(of: "نقطه شروع", options: .backwards))
+        navigator.nextMatch()
+        navigator.attachSource(source)
+        navigator.performSearch(query: "نقطه شروع", in: source.string)
+        XCTAssertEqual(source.selectedRange(), (source.string as NSString).range(of: "نقطه شروع"))
+        navigator.nextMatch()
+        XCTAssertEqual(source.selectedRange(), (source.string as NSString).range(of: "نقطه شروع", options: .backwards))
+    }
+
+    func testFindPersianVariantsKeepLiteralUTF16Positions() {
+        let text = "🙂\r\nيك‌بار [C++]\nیک بار [c++]"
+        let hits = DocumentSearch.matches(query: "یک بار [C++]", in: text)
+        XCTAssertEqual(hits.map(\.lineNumber), [2, 3])
+        XCTAssertEqual(hits.map { (text as NSString).substring(with: $0.range) }, ["يك‌بار [C++]", "یک بار [c++]"])
+    }
+
+    @MainActor
+    func testClosingFindCancelsPendingReveal() async throws {
+        let navigator = DocumentNavigator()
+        let view = NSTextView(frame: .zero)
+        view.string = "before result"
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        navigator.attachCanvas(view)
+        navigator.presentSearch()
+        navigator.setQuery("result")
+        navigator.closeSearch()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertEqual(navigator.matchCount, 0)
     }
 
     // MARK: - View modes

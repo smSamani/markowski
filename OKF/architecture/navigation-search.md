@@ -50,10 +50,10 @@ disappear after SVG rendering, but the section heading remains searchable.
 
 # Search
 
-`performSearch` builds an `NSRegularExpression` over the raw text (query
-is escaped, so it is literal substring search, not regex search),
-producing `SearchMatch` values with line number and range. Matches are
-pushed to the preview via `highlightSearchMatches`/`setCurrentSearchMatch`
-and to the source view via `NSTextView.setSelectedRange` +
-`showFindIndicator`, so `next`/`previousMatch` move both views together.
-The find UI itself is [FindBarView](/views/find-bar-view.md).
+[FindBarView](/views/find-bar-view.md) uses the active window's navigator.
+Editor and Source search the attached text view's string and select the original
+UTF-16 range. Preview counts and scrolls to groups of rendered text spans,
+including hits that cross inline formatting. It reports render completion to
+refresh an open search. Search escapes literal input, accepts equivalent Persian
+and Arabic forms of ی and ک, and treats whitespace and half-spaces as separators.
+Changing modes repeats the search in the new view. Navigation wraps at both ends.

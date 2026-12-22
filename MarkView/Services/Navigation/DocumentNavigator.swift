@@ -4,10 +4,45 @@ import SwiftUI
 import WebKit
 
 struct SearchMatch: Identifiable, Equatable {
-    let id = UUID()
+    var id: Int { range.location }
     let lineNumber: Int
     let lineText: String
     let range: NSRange
+}
+
+/// Keep ranges in the original UTF-16 coordinates used by NSTextView.
+/// Only the query is transformed, so neither marks nor emoji shift a hit.
+enum DocumentSearch {
+    static func matches(query: String, in text: String) -> [SearchMatch] {
+        let words = query.unicodeScalars.split { $0.properties.isWhitespace || $0.value == 0x200C }
+        guard !words.isEmpty else { return [] }
+        let pattern = words.map { word in
+            word.map { scalar -> String in
+                switch scalar {
+                case "ی", "ي", "ى": return "[یيى]"
+                case "ک", "ك": return "[کك]"
+                default: return NSRegularExpression.escapedPattern(for: String(scalar))
+                }
+            }.joined()
+        }.joined(separator: #"[\s\u200C]+"#)
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+
+        let source = text as NSString
+        var matches: [SearchMatch] = []
+        var line = 0
+        var nextLine = 0
+        expression.enumerateMatches(in: text, range: NSRange(location: 0, length: source.length)) { result, _, stop in
+            if Task.isCancelled { stop.pointee = true; return }
+            guard let range = result?.range else { return }
+            // A monotonic cursor visits each line at most once.
+            while nextLine <= range.location {
+                line += 1
+                nextLine = NSMaxRange(source.lineRange(for: NSRange(location: nextLine, length: 0)))
+            }
+            matches.append(SearchMatch(lineNumber: line, lineText: source.substring(with: range), range: range))
+        }
+        return matches
+    }
 }
 
 @MainActor
@@ -22,8 +57,10 @@ final class PreviewBridge {
         evaluate("scrollToBlock(\(json(blockID)), \(reduceMotion ? "true" : "false"));")
     }
 
-    func highlightSearchMatches(query: String, currentIndex: Int) {
-        evaluate("highlightSearchMatches(\(json(query)), \(currentIndex));")
+    func highlightSearchMatches(query: String, currentIndex: Int, completion: @escaping (Int) -> Void) {
+        webView?.evaluateJavaScript("highlightSearchMatches(\(json(query)), \(currentIndex));") { result, _ in
+            completion(result as? Int ?? 0)
+        }
     }
 
     func setCurrentSearchMatch(_ index: Int) {
@@ -68,7 +105,19 @@ final class PreviewBridge {
 
 @MainActor
 final class DocumentNavigator: ObservableObject {
-    @Published var documentIndex = DocumentIndex()
+    private let documentIndex = DocumentIndex()
+    private var needsIndex = true
+    private var documentText = ""
+    private var surface: ViewMode = .source
+    private var searchTask: Task<Void, Never>?
+    private var searchGeneration = 0
+    private var matchedQuery = ""
+    @Published private var previewMatchCount = 0
+    @Published private(set) var focusRequest = 0
+    @Published private(set) var isSearching = false
+    private(set) var isRevealingMatch = false
+    var matchCount: Int { surface == .preview ? previewMatchCount : searchMatches.count }
+
     @Published var searchQuery = ""
     @Published var searchMatches: [SearchMatch] = []
     @Published var selectedMatchIndex: Int?
@@ -85,26 +134,44 @@ final class DocumentNavigator: ObservableObject {
 
     func attachCanvas(_ textView: NSTextView) {
         canvasTextView = textView
+        surface = .editor
+        refreshSearch()
+    }
+
+    func attachSource(_ textView: NSTextView) {
+        guard surface != .source || sourceTextView !== textView else { return }
+        sourceTextView = textView
+        surface = .source
+        sourceViewReady()
+        refreshSearch()
     }
 
     func attachPreview(_ webView: WKWebView) {
         self.webView = webView
         previewBridge.attach(webView)
-        if !searchQuery.isEmpty {
-            previewBridge.highlightSearchMatches(query: searchQuery, currentIndex: selectedMatchIndex ?? 0)
-        }
+        surface = .preview
+        refreshSearch()
+    }
+
+    func previewRendered(_ webView: WKWebView) {
+        guard surface == .preview, webView === self.webView else { return }
+        refreshSearch()
     }
 
     func updateDocumentText(_ text: String) {
-        documentIndex.buildIndex(from: text)
-        if isSearchPresented && !searchQuery.isEmpty {
-            performSearch(query: searchQuery, in: text)
-        }
+        documentText = text
+        needsIndex = true
+        // A preview render reports completion after its asynchronous diagrams.
+        if surface != .preview { refreshSearch(reveal: false) }
     }
 
     // MARK: - Shared document navigation
 
     func navigateToLocation(_ location: DocumentLocation, text: String, viewMode: ViewMode, reduceMotion: Bool) {
+        if needsIndex {
+            documentIndex.buildIndex(from: text)
+            needsIndex = false
+        }
         let block = documentIndex.resolveLocation(location)
 
         switch viewMode {
@@ -255,74 +322,125 @@ final class DocumentNavigator: ObservableObject {
 
     // MARK: - Search
 
-    func performSearch(query: String, in text: String) {
+    func presentSearch() {
+        isSearchPresented = true
+        focusRequest += 1
+    }
+
+    func closeSearch() {
+        isSearchPresented = false
+        cancelSearch()
+        clearMatches()
+    }
+
+    private func cancelSearch() {
+        searchGeneration += 1
+        searchTask?.cancel()
+        searchTask = nil
+    }
+
+    private func clearMatches() {
+        previewBridge.clearSearch()
+        searchMatches = []
+        previewMatchCount = 0
+        selectedMatchIndex = nil
+        isSearching = false
+    }
+
+    func setQuery(_ query: String) {
         searchQuery = query
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedQuery.isEmpty else {
-            searchMatches = []
-            selectedMatchIndex = nil
-            previewBridge.clearSearch()
-            return
+        cancelSearch()
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            clearMatches()
+        } else {
+            isSearching = true
+            refreshSearch()
         }
+    }
 
-        let nsText = text as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
-        let expression = try? NSRegularExpression(
-            pattern: NSRegularExpression.escapedPattern(for: normalizedQuery),
-            options: [.caseInsensitive]
-        )
-
-        var matches: [SearchMatch] = []
-        expression?.enumerateMatches(in: text, options: [], range: fullRange) { result, _, _ in
-            guard let range = result?.range else { return }
-            let lineNumber = lineNumber(for: range.location, in: nsText)
-            matches.append(SearchMatch(
-                lineNumber: lineNumber,
-                lineText: nsText.substring(with: range),
-                range: range
-            ))
+    /// Coalesce typing and wait for SwiftUI to install the new text view.
+    /// Updating the count after an edit must never move the user's caret.
+    func refreshSearch(reveal: Bool = true) {
+        guard isSearchPresented, !searchQuery.isEmpty else { return }
+        cancelSearch()
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let query = self.searchQuery
+            if self.surface == .preview {
+                self.searchPreview(query)
+                return
+            }
+            let text = self.activeTextView?.string ?? self.documentText
+            let work = Task.detached(priority: .userInitiated) { DocumentSearch.matches(query: query, in: text) }
+            let matches = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            self.show(matches, query: query, reveal: reveal)
         }
+    }
 
+    private var activeTextView: NSTextView? {
+        surface == .editor ? canvasTextView : sourceTextView
+    }
+
+    func performSearch(query: String, in text: String) {
+        cancelSearch()
+        searchQuery = query
+        if surface == .preview {
+            searchPreview(query)
+        } else {
+            show(DocumentSearch.matches(query: query, in: activeTextView?.string ?? text), query: query, reveal: true)
+        }
+    }
+
+    private func searchPreview(_ query: String) {
+        let generation = searchGeneration
+        let index = matchedQuery == query ? selectedMatchIndex ?? 0 : 0
+        previewBridge.highlightSearchMatches(query: query, currentIndex: index) { [weak self] count in
+            guard let self, self.searchGeneration == generation, self.surface == .preview else { return }
+            self.matchedQuery = query
+            self.searchMatches = []
+            self.previewMatchCount = count
+            self.selectedMatchIndex = count > 0 ? min(index, count - 1) : nil
+            self.isSearching = false
+        }
+    }
+
+    private func show(_ matches: [SearchMatch], query: String, reveal: Bool) {
+        let index = matchedQuery == query ? selectedMatchIndex ?? 0 : 0
+        matchedQuery = query
         searchMatches = matches
-        selectedMatchIndex = matches.isEmpty ? nil : min(selectedMatchIndex ?? 0, matches.count - 1)
-        previewBridge.highlightSearchMatches(query: normalizedQuery, currentIndex: selectedMatchIndex ?? 0)
-        if !matches.isEmpty {
-            highlightCurrentMatch()
-        }
+        selectedMatchIndex = matches.isEmpty ? nil : min(index, matches.count - 1)
+        isSearching = false
+        if reveal { highlightCurrentMatch() }
     }
 
-    func nextMatch() {
-        guard !searchMatches.isEmpty else { return }
-        let current = selectedMatchIndex ?? 0
-        selectedMatchIndex = (current + 1) % searchMatches.count
-        highlightCurrentMatch()
-    }
+    func nextMatch() { move(by: 1) }
+    func previousMatch() { move(by: -1) }
 
-    func previousMatch() {
-        guard !searchMatches.isEmpty else { return }
-        let current = selectedMatchIndex ?? 0
-        selectedMatchIndex = (current - 1 + searchMatches.count) % searchMatches.count
+    private func move(by delta: Int) {
+        guard !isSearching, let current = selectedMatchIndex, matchCount > 0 else { return }
+        selectedMatchIndex = (current + delta + matchCount) % matchCount
         highlightCurrentMatch()
     }
 
     private func highlightCurrentMatch() {
-        guard let index = selectedMatchIndex, searchMatches.indices.contains(index) else { return }
+        guard let index = selectedMatchIndex else { return }
+        if surface == .preview {
+            previewBridge.setCurrentSearchMatch(index)
+            return
+        }
+        guard let textView = activeTextView, searchMatches.indices.contains(index) else { return }
         let match = searchMatches[index]
-
-        if let textView = sourceTextView {
-            textView.setSelectedRange(match.range)
-            textView.scrollRangeToVisible(match.range)
-            textView.showFindIndicator(for: match.range)
+        let string = textView.string as NSString
+        guard NSMaxRange(match.range) <= string.length, string.substring(with: match.range) == match.lineText else {
+            refreshSearch()
+            return
         }
-
-        previewBridge.setCurrentSearchMatch(index)
-    }
-
-    private func lineNumber(for location: Int, in text: NSString) -> Int {
-        guard location > 0 else { return 1 }
-        let prefix = text.substring(with: NSRange(location: 0, length: min(location, text.length)))
-        return prefix.reduce(into: 1) { count, character in
-            if character == "\n" { count += 1 }
-        }
+        isRevealingMatch = true
+        defer { isRevealingMatch = false }
+        textView.setSelectedRange(match.range)
+        textView.scrollRangeToVisible(match.range)
+        textView.showFindIndicator(for: match.range)
     }
 }

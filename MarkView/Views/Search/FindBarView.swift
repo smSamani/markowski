@@ -2,7 +2,6 @@ import SwiftUI
 
 struct FindBarView: View {
     @ObservedObject var navigator: DocumentNavigator
-    let documentText: String
     let onClose: () -> Void
 
     @FocusState private var isFieldFocused: Bool
@@ -13,19 +12,18 @@ struct FindBarView: View {
                 .foregroundColor(.secondary)
                 .font(.caption)
 
-            TextField("Search…", text: $navigator.searchQuery)
+            TextField("Search…", text: Binding(get: { navigator.searchQuery }, set: navigator.setQuery))
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($isFieldFocused)
-                .onChange(of: navigator.searchQuery) { _, newQuery in
-                    navigator.performSearch(query: newQuery, in: documentText)
-                }
                 .onSubmit {
                     navigator.nextMatch()
                 }
 
-            if !navigator.searchMatches.isEmpty, let idx = navigator.selectedMatchIndex {
-                Text("\(idx + 1) of \(navigator.searchMatches.count)")
+            if navigator.isSearching {
+                ProgressView().controlSize(.small)
+            } else if navigator.matchCount > 0, let idx = navigator.selectedMatchIndex {
+                Text("\(idx + 1) of \(navigator.matchCount)")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(.secondary)
             } else if !navigator.searchQuery.isEmpty {
@@ -42,7 +40,7 @@ struct FindBarView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: [.shift])
-                .disabled(navigator.searchMatches.isEmpty)
+                .disabled(navigator.isSearching || navigator.matchCount == 0)
 
                 Button(action: { navigator.nextMatch() }) {
                     Image(systemName: "chevron.down")
@@ -50,8 +48,7 @@ struct FindBarView: View {
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.return, modifiers: [])
-                .disabled(navigator.searchMatches.isEmpty)
+                .disabled(navigator.isSearching || navigator.matchCount == 0)
             }
 
             Button(action: onClose) {
@@ -77,9 +74,8 @@ struct FindBarView: View {
         .onExitCommand(perform: onClose)
         .onAppear {
             isFieldFocused = true
-            if !navigator.searchQuery.isEmpty {
-                navigator.performSearch(query: navigator.searchQuery, in: documentText)
-            }
+            navigator.refreshSearch()
         }
+        .onChange(of: navigator.focusRequest) { _, _ in isFieldFocused = true }
     }
 }

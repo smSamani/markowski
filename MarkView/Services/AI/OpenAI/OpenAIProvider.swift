@@ -85,9 +85,11 @@ final class OpenAIProvider: AIProvider {
                     messages.append(["role": "system", "content": systemInstruction])
 
                     for message in history.suffix(6) {
+                        let omitImages = !message.attachments.isEmpty && !AIModelCatalog.supportsImages(model)
                         messages.append([
                             "role": message.sender == .user ? "user" : "assistant",
-                            "content": Self.content(text: message.content, images: message.attachments)
+                            "content": omitImages ? message.content + "\n[Earlier image attachment omitted from text history.]"
+                                : Self.content(text: message.content, images: message.attachments)
                         ])
                     }
 

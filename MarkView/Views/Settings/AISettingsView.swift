@@ -192,6 +192,7 @@ struct AISettingsView: View {
             if needsKeychainRetry.contains(selectedProvider) {
                 Button("Retry Keychain Access") {
                     refreshKey(for: selectedProvider)
+                    NotificationCenter.default.post(name: AIModelPreferences.didChange, object: selectedProvider)
                     Task { await loadModels(for: selectedProvider) }
                 }
             }
@@ -594,6 +595,7 @@ struct AISettingsView: View {
         guard !trimmed.isEmpty else { return }
         do {
             try KeychainService.shared.saveKey(trimmed, forAccount: provider.keychainAccount)
+            NotificationCenter.default.post(name: AIModelPreferences.didChange, object: provider)
             configuredProviders.insert(provider)
             needsKeychainRetry.remove(provider)
             editingProviders.remove(provider)
@@ -609,6 +611,7 @@ struct AISettingsView: View {
         let provider = selectedProvider
         do {
             try KeychainService.shared.deleteKey(forAccount: provider.keychainAccount)
+            NotificationCenter.default.post(name: AIModelPreferences.didChange, object: provider)
         } catch {
             statusByProvider[provider] = "Remove failed: \(error.localizedDescription)"
             return

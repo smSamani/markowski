@@ -67,10 +67,12 @@ affordances for an in-flight request (`AIService.isRequestInFlight`) also
 live here; provider and key configuration itself is delegated to
 [AISettingsView](ai-settings-view.md).
 
-The composer follows the compact prompt-box pattern used by the reference
-design: a multi-line “Ask me anything…” field sits above a footer containing
-the model selector, adjacent text/Markdown attachment action, and circular
-send button. There is no decorative search icon or divider above the box.
+The native composer accepts clipboard image data and local Finder image URLs,
+using one representation per item. Attach and drop reserve ordered slots before
+ImageIO downsamples off the main thread. Loading, failed or incompatible images
+block submission. The picker marks image-capable models. Retry retains images
+until a new submission, chat change or selection-only mode change.
+
 The field starts short, grows smoothly for longer prompts, then keeps the
 remaining text scrollable within a 164-point capped height. The editor uses a
 native AppKit `NSTextView` inside an `NSScrollView`, so a vertical scrollbar is

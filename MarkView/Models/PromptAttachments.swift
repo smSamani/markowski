@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// An image the user attached to a prompt.
@@ -151,111 +152,89 @@ enum ImageAttachmentLoader {
         return supportedTypes.contains { type.conforms(to: $0) }
     }
 
-    /// Decoding and re-encoding is genuinely slow for a big screenshot, so this
-    /// is `async` and callers show progress while it runs.
-    static func load(from url: URL) async throws -> AIImageAttachment {
-        let name = url.lastPathComponent
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+    enum Input {
+        case file(URL)
+        case bytes(Data, name: String)
 
-        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else {
-            throw LoadError.unreadable(name)
+        var name: String {
+            switch self {
+            case .file(let url): return url.lastPathComponent
+            case .bytes(_, let name): return name
+            }
         }
-        return try await make(from: image, fileName: name)
+    }
+
+    // Finder may provide both a URL and an icon. Prefer local file contents,
+    // never fetch a network URL copied as text, and consume one format per item.
+    @MainActor
+    static func pastedImages(from pasteboard: NSPasteboard) -> [Input] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            if let path = item.string(forType: .fileURL), let url = URL(string: path), url.isFileURL {
+                return isSupported(url: url) ? .file(url) : nil
+            }
+            for type in supportedTypes {
+                let format = NSPasteboard.PasteboardType(type.identifier)
+                if item.types.contains(format), let data = item.data(forType: format), !data.isEmpty {
+                    return .bytes(data, name: "Pasted image." + (type.preferredFilenameExtension ?? "png"))
+                }
+            }
+            return nil
+        }
+    }
+
+    static func load(from url: URL) async throws -> AIImageAttachment {
+        try await load(.file(url))
     }
 
     static func load(from image: NSImage, fileName: String = "Pasted image.png") async throws -> AIImageAttachment {
-        try await make(from: image, fileName: fileName)
+        guard let data = image.tiffRepresentation else { throw LoadError.unreadable(fileName) }
+        return try await load(.bytes(data, name: fileName))
     }
 
-    private static func make(from image: NSImage, fileName: String) async throws -> AIImageAttachment {
+    /// Decode directly at provider size, without creating a full-size NSImage
+    /// on the UI thread. ImageIO also applies camera orientation.
+    static func load(_ input: Input) async throws -> AIImageAttachment {
         try await Task.detached(priority: .userInitiated) {
-            guard let source = bitmap(from: image) else {
-                throw LoadError.unreadable(fileName)
+            let source: CGImageSource?
+            var scopedURL: URL?
+            defer { scopedURL?.stopAccessingSecurityScopedResource() }
+            switch input {
+            case .file(let url):
+                guard url.isFileURL else { throw LoadError.unreadable(input.name) }
+                if url.startAccessingSecurityScopedResource() { scopedURL = url }
+                source = CGImageSourceCreateWithURL(url as CFURL, nil)
+            case .bytes(let data, _):
+                source = CGImageSourceCreateWithData(data as CFData, nil)
+            }
+            guard let source, CGImageSourceGetCount(source) > 0,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+                throw LoadError.unreadable(input.name)
+            }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: min(max(width, height), Int(PromptAttachmentLimits.maximumImageDimension)),
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            guard let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                throw LoadError.unreadable(input.name)
             }
 
-            let originalSize = CGSize(width: source.pixelsWide, height: source.pixelsHigh)
-            let scaled = downscaled(source, limit: PromptAttachmentLimits.maximumImageDimension)
-
-            // PNG keeps text in screenshots crisp; JPEG is only worth it when
-            // PNG comes out unreasonably large.
-            var mimeType = "image/png"
-            guard var encoded = scaled.representation(using: .png, properties: [:]) else {
-                throw LoadError.unreadable(fileName)
+            let bitmap = NSBitmapImageRep(cgImage: preview)
+            guard var data = bitmap.representation(using: .png, properties: [:]) else {
+                throw LoadError.unreadable(input.name)
             }
-            if encoded.count > PromptAttachmentLimits.maximumImageBytes {
-                guard let jpeg = scaled.representation(
-                    using: .jpeg,
-                    properties: [.compressionFactor: 0.82]
-                ) else {
-                    throw LoadError.tooLarge(fileName)
-                }
-                encoded = jpeg
-                mimeType = "image/jpeg"
+            var mime = "image/png"
+            if data.count > PromptAttachmentLimits.maximumImageBytes {
+                guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]),
+                      jpeg.count <= PromptAttachmentLimits.maximumImageBytes else { throw LoadError.tooLarge(input.name) }
+                data = jpeg
+                mime = "image/jpeg"
             }
-            guard encoded.count <= PromptAttachmentLimits.maximumImageBytes else {
-                throw LoadError.tooLarge(fileName)
-            }
-
-            return AIImageAttachment(
-                fileName: fileName,
-                mimeType: mimeType,
-                data: encoded,
-                pixelSize: originalSize,
-                thumbnail: thumbnail(from: scaled)
-            )
+            return AIImageAttachment(fileName: input.name, mimeType: mime, data: data,
+                pixelSize: CGSize(width: width, height: height), thumbnail: NSImage(cgImage: preview, size: .zero))
         }.value
-    }
-
-    private static func bitmap(from image: NSImage) -> NSBitmapImageRep? {
-        if let existing = image.representations.compactMap({ $0 as? NSBitmapImageRep }).first,
-           existing.pixelsWide > 0 {
-            return existing
-        }
-        guard let tiff = image.tiffRepresentation else { return nil }
-        return NSBitmapImageRep(data: tiff)
-    }
-
-    private static func downscaled(_ source: NSBitmapImageRep, limit: CGFloat) -> NSBitmapImageRep {
-        let width = CGFloat(source.pixelsWide)
-        let height = CGFloat(source.pixelsHigh)
-        let longEdge = max(width, height)
-        guard longEdge > limit, longEdge > 0 else { return source }
-
-        let scale = limit / longEdge
-        let targetWidth = Int((width * scale).rounded())
-        let targetHeight = Int((height * scale).rounded())
-
-        guard let destination = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: targetWidth,
-            pixelsHigh: targetHeight,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            return source
-        }
-        destination.size = NSSize(width: targetWidth, height: targetHeight)
-
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        guard let context = NSGraphicsContext(bitmapImageRep: destination) else { return source }
-        NSGraphicsContext.current = context
-        context.imageInterpolation = .high
-        source.draw(in: NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        context.flushGraphics()
-
-        return destination
-    }
-
-    private static func thumbnail(from source: NSBitmapImageRep) -> NSImage? {
-        let image = NSImage(size: NSSize(width: source.pixelsWide, height: source.pixelsHigh))
-        image.addRepresentation(source)
-        return image
     }
 }

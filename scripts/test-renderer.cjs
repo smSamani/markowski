@@ -183,3 +183,34 @@ test('an initial click on either overhanging edge of Add block opens its inserti
     await page.mouse.click(0, 0);
   }
 });
+
+test('Find follows visible Persian phrases across formatting and skips hidden link destinations', async t => {
+  const page = await renderer(t);
+  const result = await page.evaluate(async () => {
+    await renderDocument('## نقطه **شروع**\n\n[متن](نقطه%20شروع)\n\nنقطه شروع\n\nيك‌بار C++', 'md', false);
+    const before = document.querySelector('#content').textContent;
+    const count = highlightSearchMatches('نقطه شروع', 0);
+    const current = () => Array.from(document.querySelectorAll('.markview-search-current'), el => el.textContent).join('');
+    const first = current();
+    setCurrentSearchMatch(1);
+    const second = document.querySelector('.markview-search-current')?.closest('p')?.textContent;
+    const variant = highlightSearchMatches('یک بار', 0);
+    const literal = highlightSearchMatches('C++', 0);
+    clearSearchHighlights();
+    return { count, first, second, variant, literal, restored: before === document.querySelector('#content').textContent,
+      marks: document.querySelectorAll('.markview-search-match').length };
+  });
+  assert.deepEqual(result, { count: 2, first: 'نقطه شروع', second: 'نقطه شروع', variant: 1, literal: 1, restored: true, marks: 0 });
+});
+
+test('Find scrolls to the requested occurrence and ignores toolbar labels', async t => {
+  const page = await renderer(t);
+  const result = await page.evaluate(async () => {
+    await renderDocument('target\n\n' + 'long paragraph\n\n'.repeat(60) + 'last target', 'md', false);
+    const count = highlightSearchMatches('target', 0);
+    setCurrentSearchMatch(1);
+    const rect = document.querySelector('.markview-search-current').getBoundingClientRect();
+    return { count, visible: rect.top >= 0 && rect.bottom <= innerHeight, tools: highlightSearchMatches('Add block', 0) };
+  });
+  assert.deepEqual(result, { count: 2, visible: true, tools: 0 });
+});

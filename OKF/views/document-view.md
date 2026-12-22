@@ -30,10 +30,10 @@ every document window is reserved for the actual editor and assistant.
 
 # View modes
 
-Source and preview are togglable/splittable (see `ViewMode`, referenced
-by [DocumentNavigator.navigateToLocation](../components/document-navigator.md)),
-so a navigation or search action knows whether to scroll the source
-`NSTextView` or the preview `WKWebView`.
+The current mode attaches its native text view or browser to the window's
+[DocumentNavigator](../components/document-navigator.md). Source delays
+syntax highlighting during typing and indexes line starts up to the visible
+region for the gutter. The formatting panel scans Persian text off the main actor.
 
 The `Preview | Editor | Source` switcher sits in the toolbar's centered principal
 placement as a compact neutral capsule with text-only options. Its selection

@@ -2,11 +2,25 @@ import AppKit
 import SwiftUI
 
 struct AppCommands: Commands {
+    @FocusedValue(\.documentFind) private var find
     @FocusedValue(\.documentZoom) private var zoom
 
     var body: some Commands {
         SidebarCommands()
         UtilityCommands()
+
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Find…") { find?.presentSearch() }
+                .keyboardShortcut("f")
+                .disabled(find == nil)
+            Button("Find Next") { find?.nextMatch() }
+                .keyboardShortcut("g")
+                .disabled(find == nil)
+            Button("Find Previous") { find?.previousMatch() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(find == nil)
+        }
 
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { zoom?.zoomIn() }
@@ -47,7 +61,16 @@ private struct DocumentZoomKey: FocusedValueKey {
     typealias Value = DocumentZoomCommands
 }
 
+private struct DocumentFindKey: FocusedValueKey {
+    typealias Value = DocumentNavigator
+}
+
 extension FocusedValues {
+    var documentFind: DocumentNavigator? {
+        get { self[DocumentFindKey.self] }
+        set { self[DocumentFindKey.self] = newValue }
+    }
+
     var documentZoom: DocumentZoomCommands? {
         get { self[DocumentZoomKey.self] }
         set { self[DocumentZoomKey.self] = newValue }

@@ -22,21 +22,20 @@ renderer page described in
 
 # Key methods
 
-- `updateDocumentText(_:)`: rebuilds the index and, if a search is
-  active, re-runs it — called on every document text change.
+- `updateDocumentText(_:)` invalidates the block index. Navigation builds it
+  on demand. Native search counts refresh after edits without moving the caret.
+
 - `navigateToLocation(_:text:viewMode:reduceMotion:)`: resolves the
   location via the index, then tells the preview to try the quote, heading,
   and resolved block until one is visibly found, or scrolls the source
   `NSTextView` to the resolved line. The candidate fallback keeps Mermaid
   citations navigable after their source has rendered into SVG.
-- `performSearch(query:in:)`: builds an escaped, case-insensitive
-  `NSRegularExpression` (so search is literal-substring, not
-  regex-as-typed), producing `SearchMatch` values with line number and
-  `NSRange`; pushes highlight state to both the preview and the source
-  view.
-- `nextMatch()`/`previousMatch()`: wrap-around cycling through
-  `searchMatches`, keeping the source selection, the preview highlight,
-  and `selectedMatchIndex` all in sync.
+- `refreshSearch` coalesces queries for 100 ms and ignores superseded results.
+  `DocumentSearch` scans native text off the main actor, tracking line numbers
+  in one pass. Preview gets its count from `highlightSearchMatches`.
+- Next and previous use `matchCount` for the active surface. Native views
+  select, scroll and show a find indicator without pinning a chat quote.
+  Preview calls `setCurrentSearchMatch` to reveal the group.
 
 # Deferred source scroll
 
