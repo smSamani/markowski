@@ -10,6 +10,7 @@ generated: { by: claude-code/sonnet-5, at: 2026-08-12T00:00:00Z }
 
 # What it does
 
+The bar occupies its own row above the document so it cannot cover a result.
 The window's Find command presents the bar and focuses its field. Typing calls
 `setQuery` on [DocumentNavigator](../components/document-navigator.md).
 While the query runs, a progress indicator replaces the counter. The counter

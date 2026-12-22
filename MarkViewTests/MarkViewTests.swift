@@ -1460,6 +1460,34 @@ final class MarkViewTests: XCTestCase {
         XCTAssertEqual(source.selectedRange(), (source.string as NSString).range(of: "نقطه شروع", options: .backwards))
     }
 
+    @MainActor
+    func testFindScrollsToOffscreenResultAfterTyping() async throws {
+        let scroll = DocumentZoomScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 160))
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 4000))
+        view.string = "first\n" + String(repeating: "line\n", count: 140) + "نقطه شروع\n"
+        scroll.documentView = view
+        let layout = try XCTUnwrap(view.layoutManager)
+        let container = try XCTUnwrap(view.textContainer)
+        layout.ensureLayout(for: container)
+        let target = (view.string as NSString).range(of: "نقطه شروع")
+        let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let hit = NSPoint(x: rect.midX + view.textContainerOrigin.x, y: rect.midY + view.textContainerOrigin.y)
+        view.scroll(.zero)
+        XCTAssertFalse(view.visibleRect.contains(hit))
+
+        let navigator = DocumentNavigator()
+        navigator.attachSource(view)
+        navigator.presentSearch()
+        navigator.setQuery("first")
+        navigator.setQuery("نقطه شروع")
+        for _ in 0..<100 where navigator.isSearching {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(view.selectedRange(), target)
+        XCTAssertTrue(view.visibleRect.contains(hit))
+    }
+
     func testFindPersianVariantsKeepLiteralUTF16Positions() {
         let text = "🙂\r\nيك‌بار [C++]\nیک بار [c++]"
         let hits = DocumentSearch.matches(query: "یک بار [C++]", in: text)

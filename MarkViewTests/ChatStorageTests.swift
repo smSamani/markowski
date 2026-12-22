@@ -403,6 +403,8 @@ final class AIRepairLifecycleTests: XCTestCase {
         let responses: [String]
         private(set) var contexts: [String] = []
         private(set) var histories: [[String]] = []
+        private(set) var imageCounts: [Int] = []
+        private(set) var historicalImageCounts: [Int] = []
         private(set) var outputLimits: [Int?] = []
 
         init(_ responses: [String]) { self.responses = responses }
@@ -415,6 +417,8 @@ final class AIRepairLifecycleTests: XCTestCase {
                             maxOutputTokens: Int?, reasoningEffort: AIReasoningEffort?) -> AsyncThrowingStream<AIStreamEvent, Error> {
             contexts.append([prompt, documentText, selectedText ?? "", blockListing ?? ""].joined(separator: "\n"))
             histories.append(history.map(\.content))
+            imageCounts.append(images.count)
+            historicalImageCounts.append(history.flatMap(\.attachments).count)
             let index = outputLimits.count
             outputLimits.append(maxOutputTokens)
             return AsyncThrowingStream { stream in
@@ -435,6 +439,7 @@ final class AIRepairLifecycleTests: XCTestCase {
 
     private func runTurn(responses: [String], limit: Int, document: String = "Draft",
                          selection: String? = nil, selectionOnly: Bool = false, editorSelection: Bool = false,
+                         images: [AIImageAttachment] = [],
                          check: (AIService, ScriptedProvider, AIModel) -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -454,7 +459,7 @@ final class AIRepairLifecycleTests: XCTestCase {
         store.updatePolicy(policy)
         if selectionOnly { service.conversation = [AIMessage(sender: .user, content: "private-history")] }
         let task = try XCTUnwrap(service.sendMessage(prompt: "Edit", documentText: document,
-            selectedText: selection, documentType: "md", fileURL: nil, selectionOnly: selectionOnly,
+            selectedText: selection, documentType: "md", fileURL: nil, images: images, selectionOnly: selectionOnly,
             editorSelection: editorSelection))
         await task.value
         check(service, provider, model)
@@ -467,6 +472,16 @@ final class AIRepairLifecycleTests: XCTestCase {
             XCTAssertEqual(service.tokenUsageStore.usage(for: model).totalTokens, 800)
             XCTAssertEqual(service.activeProposal?.updatedDocument.trimmingCharacters(in: .whitespacesAndNewlines), "Edited")
             XCTAssertEqual(service.conversation.count, 2)
+        }
+    }
+
+    func testRepairIncludesCurrentImageOnceEvenWhenHistoryOmitsImages() async throws {
+        let image = AIImageAttachment(fileName: "fixture", mimeType: "image/png", data: Data([1]),
+                                      pixelSize: .zero, thumbnail: nil)
+        try await runTurn(responses: [invalid, valid], limit: 10_000, images: [image]) { service, provider, _ in
+            XCTAssertEqual(provider.imageCounts, [1, 1])
+            XCTAssertEqual(provider.historicalImageCounts, [0, 0])
+            XCTAssertNotNil(service.activeProposal)
         }
     }
 

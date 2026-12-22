@@ -286,7 +286,19 @@ struct DocumentView: View {
     }
 
     private var documentSurface: some View {
-        ZStack(alignment: .topTrailing) {
+        // Give Find its own row so an RTL match at the top stays visible.
+        VStack(alignment: .trailing, spacing: 0) {
+            if navigator.isSearchPresented {
+                FindBarView(navigator: navigator) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        navigator.closeSearch()
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.trailing, 14)
+                .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : -5)))
+            }
+
             Group {
                 if viewMode == .editor {
                     // The canvas *is* the document: editing happens here, and
@@ -398,18 +410,6 @@ struct DocumentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if navigator.isSearchPresented {
-                FindBarView(navigator: navigator) {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        navigator.closeSearch()
-                    }
-                }
-                .padding(.top, 12)
-                .padding(.trailing, 14)
-                .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : -5)))
-            }
-
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MarkViewDesign.documentSurface)

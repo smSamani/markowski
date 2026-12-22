@@ -622,12 +622,14 @@ final class AIService: ObservableObject {
     private func repair(_ request: PendingRequest, response: String, error: String) -> PendingRequest? {
         let retryPrompt = "Your previous document_operations failed validation: " + error
             + "\nReturn corrected JSON for the original request, using only the listed handles."
+        // Some adapters strip historical images. Keep this turn's images
+        // on the repair request itself and send each exactly once.
         let retryHistory = request.history + [
-            AIMessage(sender: .user, content: request.prompt, attachments: request.images),
+            AIMessage(sender: .user, content: request.prompt),
             AIMessage(sender: .assistant, content: response)
         ]
         let estimate = AITokenEstimator.inputTokens(prompt: retryPrompt, documentText: request.blockListing,
-            selectedText: request.selectedText, history: retryHistory, images: retryHistory.suffix(6).flatMap(\.attachments))
+            selectedText: request.selectedText, history: retryHistory, images: retryHistory.suffix(6).flatMap(\.attachments) + request.images)
         let remaining = tokenUsageStore.remainingTokens(for: request.model)
         if let remaining, remaining <= estimate {
             currentState = .failed("The proposed change needs a correction, but this model has reached its token limit.")
@@ -642,7 +644,7 @@ final class AIService: ObservableObject {
             selectedText: request.selectedText,
             documentType: request.documentType,
             history: retryHistory,
-            images: [],
+            images: request.images,
             blockListing: request.blockListing,
             maxOutputTokens: remaining.map { $0 - estimate },
             estimatedInput: estimate,

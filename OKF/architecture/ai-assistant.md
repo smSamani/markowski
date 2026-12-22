@@ -80,6 +80,7 @@ Anthropic uses base64 image blocks. Catalogs can advertise support via
 [Anthropic model capabilities](https://platform.claude.com/docs/en/api/models/list)
 or [OpenRouter input modalities](https://openrouter.ai/docs/guides/overview/models).
 Compatible and Anthropic adapters keep omission markers for earlier image turns.
+A validation repair includes the original images once on the current request.
 
 # Request lifecycle
 

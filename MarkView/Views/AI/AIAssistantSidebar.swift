@@ -1047,7 +1047,6 @@ struct AIAssistantSidebar: View {
                         onPasteLongText: capturePastedText,
                         onPasteImage: { loadImage($0) }
                     )
-                    .frame(height: promptFieldHeight, alignment: .top)
                     .frame(height: promptFieldHeight, alignment: .topLeading)
                 }
                 .padding(.horizontal, 14)
@@ -1821,16 +1820,6 @@ private struct PromptEditor: NSViewRepresentable {
         context.coordinator.parent = self
 
         guard let textView = nsView.documentView as? PromptTextView else { return }
-        textView.onSubmit = { [weak coordinator = context.coordinator] in
-            coordinator?.parent.onSubmit()
-        }
-        textView.onPasteLongText = { [weak coordinator = context.coordinator] pasted in
-            coordinator?.parent.onPasteLongText?(pasted)
-        }
-        textView.onPasteImage = { [weak coordinator = context.coordinator] image in
-            coordinator?.parent.onPasteImage?(image)
-        }
-
         if textView.string != text {
             updateTextView(textView, with: text)
             applyTypography(to: textView)
@@ -1898,7 +1887,14 @@ private struct PromptEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isUpdatingText, let textView else { return }
             parent.text = textView.string
-            parent.applyTypography(to: textView)
+            guard !textView.hasMarkedText() else { return }
+            // Plain text inherits the typing attributes. Reformat the field
+            // only when the writing direction or required font changes.
+            let direction: NSWritingDirection = TextDirection.isRightToLeft(textView.string) ? .rightToLeft : .leftToRight
+            if textView.defaultParagraphStyle?.baseWritingDirection != direction ||
+                textView.font != MarkowskiTypography.font(size: 15, weight: .regular, for: textView.string) {
+                parent.applyTypography(to: textView)
+            }
             textView.scrollRangeToVisible(textView.selectedRange())
         }
 

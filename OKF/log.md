@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+* Reserved space above the document for Find, checked that a distant match scrolls into view, reduced composer formatting work and kept images on automatic edit repairs.
+
 * Fixed Find navigation in Editor, Source and Preview, including Persian text and inline formatting. Reduced repeated indexing, highlighting and credential checks. Added ordered clipboard and file image handling, capability checks and image retries in chat.
 
 * Prepared Markowski 1.0.2 for the stable update channel.
