@@ -8,11 +8,10 @@ A native macOS workspace for reading and editing Markdown with an AI assistant a
 
 </div>
 
-## ✨ What’s New in 1.0.1
+## ✨ What’s New in 1.0.2
 
-- 🔑 Retry access from AI Settings if a key saved by an older version cannot migrate to Keychain.
-- 📝 Click anywhere on **Add block** in Preview. AI table edits now reject invalid row numbers and protect the header.
-- 💬 Anthropic text chats keep a marker for earlier image attachments. The app registers **Check for Updates** and **Keyboard Shortcuts** once each.
+- **Edit a section directly in Editor.** Select a heading and paragraphs, then ask Markowski to turn a sequence into a Mermaid flowchart. Markowski matches the visible text to its original Markdown, including bold text and blank lines, and preserves the surrounding source.
+- **Review changes before applying them.** The assistant shows an edit summary only after validating that the proposal changes the document and stays within your selection. Failed edits no longer appear as successful replies.
 
 ### Highlights from 1.0
 
@@ -21,7 +20,7 @@ A native macOS workspace for reading and editing Markdown with an AI assistant a
 - 🔍 **Zoom the active document.** Use **⌘+** or **⌘=** to zoom in, **⌘−** to zoom out and **⌘0** for actual size in Preview, Editor or Source. Find the other shortcuts under **Help → Keyboard Shortcuts**.
 - 📦 **Update in place.** Open **Markowski → Check for Updates…** to download and verify the latest stable installer. macOS Installer updates your copy in Applications.
 
-**[⬇️ Download Markowski for macOS](https://github.com/smSamani/markowski/releases/latest/download/Markowski-Update.pkg)** · [1.0.1 release notes](https://github.com/smSamani/markowski/releases/tag/v1.0.1) · [Product site](https://smsamani.github.io/markowski-site/)
+**[⬇️ Download Markowski for macOS](https://github.com/smSamani/markowski/releases/latest/download/Markowski-Update.pkg)** · [1.0.2 release notes](https://github.com/smSamani/markowski/releases/tag/v1.0.2) · [Product site](https://smsamani.github.io/markowski-site/)
 
 <div align="center">
 <img src="website/assets/screens/workspace.png" width="1000" alt="Markowski workspace with visual formatting, document preview, and AI assistant" />

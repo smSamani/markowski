@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+* Prepared Markowski 1.0.2 for the stable update channel.
+
 * Mapped pinned Editor selections to their original Markdown for assistant edits, including selection-only requests. Kept unvalidated edit summaries out of the transcript and added regression coverage for Persian Mermaid proposals.
 
 ## 2026-12-09

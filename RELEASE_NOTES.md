@@ -1,12 +1,9 @@
-# Markowski 1.0.1
+# Markowski 1.0.2
 
 ## ✨ What’s New
 
-- 🔑 **Credential recovery.** AI Settings shows a retry action when Keychain access or migration fails. Older credentials remain recoverable until a secure write succeeds.
-- 📝 **More precise edits.** The full Add block button responds to clicks and the keyboard. AI table row edits protect the header and reject out-of-range inserts.
-- 💬 **Chat history.** Text-only Anthropic conversations preserve the place of earlier images and keep adjacent messages in order.
-- ⌨️ **Menus.** Check for Updates and Keyboard Shortcuts each appear once.
-- 📦 **Verified downloads.** The release workflow checks the complete set of installer and disk image hashes before publishing.
+- **Edit a section directly in Editor.** Select a heading and paragraphs, then ask Markowski to turn a sequence into a Mermaid flowchart. Markowski matches the visible text to its original Markdown, including bold text and blank lines, and preserves the surrounding source.
+- **Review changes before applying them.** The assistant shows an edit summary only after validating that the proposal changes the document and stays within your selection. Failed edits no longer appear as successful replies.
 
 ## 🍎 Install or upgrade
 
