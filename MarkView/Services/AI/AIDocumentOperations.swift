@@ -1,5 +1,13 @@
 import Foundation
 
+extension Data {
+    func uniqueRange(of needle: Data) -> Range<Int>? {
+        guard !needle.isEmpty, let first = range(of: needle),
+              first == range(of: needle, options: .backwards) else { return nil }
+        return first
+    }
+}
+
 /// Short, stable names for the blocks of a document, for the assistant to
 /// address them by.
 ///
@@ -76,18 +84,21 @@ enum AIDocumentOperations {
     /// in that case compare the two serialized versions, then splice into the
     /// author's original bytes. A legacy full rewrite has no such baseline.
     static func respectingSelection(_ selection: String?, original: String,
-                                    proposed: String, serializedBase: String? = nil) throws -> String {
+                                    proposed: String, serializedBase: String? = nil,
+                                    editorSnapshot: AIMarkdownSnapshot? = nil) throws -> String {
         guard let selection, !selection.isEmpty else { return proposed }
         let needle = Data(selection.utf8)
         let source = Data(original.utf8)
         let result = Data(proposed.utf8)
 
-        func uniqueRange(in bytes: Data) -> Range<Int>? {
-            guard let first = bytes.range(of: needle),
-                  first == bytes.range(of: needle, options: .backwards) else { return nil }
-            return first
+        let target: Range<Int>?
+        if let editorSnapshot {
+            guard editorSnapshot.source == source else { throw AIOperationError.selectionNotUnique }
+            target = editorSnapshot.editorRange(for: selection)
+        } else {
+            target = source.uniqueRange(of: needle)
         }
-        guard let target = uniqueRange(in: source) else { throw AIOperationError.selectionNotUnique }
+        guard let target else { throw AIOperationError.selectionNotUnique }
 
         func replacement(in base: Data, at range: Range<Int>) -> Data? {
             let head = base[..<range.lowerBound]
@@ -98,9 +109,9 @@ enum AIDocumentOperations {
         }
 
         if replacement(in: source, at: target) != nil { return proposed }
-        if let serializedBase {
+        if editorSnapshot == nil, let serializedBase {
             let base = Data(serializedBase.utf8)
-            if let range = uniqueRange(in: base), let edit = replacement(in: base, at: range) {
+            if let range = base.uniqueRange(of: needle), let edit = replacement(in: base, at: range) {
                 var preserved = source
                 preserved.replaceSubrange(target, with: edit)
                 return String(decoding: preserved, as: UTF8.self)
@@ -378,7 +389,7 @@ enum AIDocumentOperations {
 /// Retain the author's spelling, whitespace and line endings around AI edits.
 struct AIMarkdownSnapshot {
     let document: RichDocument
-    private let source: Data
+    fileprivate let source: Data
     private let ranges: [UUID: Range<Int>]
     private let newline: String
 
@@ -414,6 +425,88 @@ struct AIMarkdownSnapshot {
             }
         }
         ranges = mapped
+    }
+
+    /// TextKit separates blocks with one newline and hides Markdown syntax.
+    /// Find a unique match in that same coordinate space, then use the parser's
+    /// byte spans. Never pick a literal occurrence elsewhere in the source.
+    func editorRange(for selection: String, selectionOnly: Bool = false) -> Range<Int>? {
+        guard !selection.contains("\u{fffc}") else { return nil }
+        var visible = Data()
+        var spans: [(visible: Range<Int>, source: Range<Int>)] = []
+        for block in document.blocks {
+            guard let range = ranges[block.id] else { return nil }
+            if !visible.isEmpty { visible.append(10) }
+            let start = visible.count
+            visible.append(contentsOf: editorText(for: block).utf8)
+            spans.append((start..<visible.count, range))
+        }
+
+        guard let match = visible.uniqueRange(of: Data(selection.utf8)),
+              let first = spans.firstIndex(where: { $0.visible.contains(match.lowerBound) }),
+              let last = spans.lastIndex(where: { $0.visible.contains(match.upperBound - 1) }) else { return nil }
+
+        // Only whole blocks include their markup. For a partial boundary
+        // require a literal, unambiguous fragment inside that specific block.
+        func boundary(_ index: Int) -> Range<Int>? {
+            let span = spans[index]
+            let part = match.clamped(to: span.visible)
+            if part == span.visible { return span.source }
+            guard let literal = source[span.source].uniqueRange(of: visible[part]) else { return nil }
+            // The only verbatim hit might be a URL behind a formatted label.
+            // Check that replacing it changes exactly the selected visible text.
+            if hasHiddenContent(document.blocks[index]) {
+                let marker = "X".utf8
+                var probe = source[span.source]
+                probe.replaceSubrange(literal, with: marker)
+                let parsed = AIMarkdownSnapshot(String(decoding: probe, as: UTF8.self)).document
+                guard let block = parsed.blocks.first, parsed.blocks.count == 1 else { return nil }
+                var expected = visible[span.visible]
+                expected.replaceSubrange(part, with: marker)
+                guard editorText(for: block).utf8.elementsEqual(expected) else { return nil }
+            }
+            return literal
+        }
+        guard let head = boundary(first), let tail = first == last ? head : boundary(last) else { return nil }
+        let target = head.lowerBound..<tail.upperBound
+        // A rendered link hides its destination. Don't share invisible data
+        // when the user has only agreed to share the visible excerpt.
+        if selectionOnly, !source[target].elementsEqual(selection.utf8),
+           document.blocks[first...last].contains(where: hasHiddenContent) { return nil }
+        return target
+    }
+
+    private func hasHiddenContent(_ block: RichBlock) -> Bool {
+        switch block.content {
+        case .paragraph(let text), .heading(_, let text):
+            return text.runs.contains { $0.link != nil }
+        case .list(_, let items):
+            return items.contains { $0.content.runs.contains { $0.link != nil } }
+        case .quote(let blocks): return blocks.contains(where: hasHiddenContent)
+        case .code(let language, _): return language != nil
+        case .table: return true
+        case .divider, .raw: return false
+        }
+    }
+
+    /// Mirror RichTextRenderer's generated markers and attachment placeholders.
+    private func editorText(for block: RichBlock) -> String {
+        switch block.content {
+        case .table: return "\u{fffc}"
+        case .divider: return " "
+        case .paragraph(let text) where text.runs.count == 2 && text.runs[0].text == "!"
+            && text.runs[0].link == nil && text.runs[1].link?.isEmpty == false:
+            return "\u{fffc}"
+        case .list(let style, let items):
+            return items.enumerated().map { index, item in
+                let marker: String
+                if let checked = item.checkbox { marker = checked ? "☑" : "☐" }
+                else if case .ordered(let start) = style { marker = "\(start + index)." }
+                else { marker = "•" }
+                return marker + "\t" + item.content.plainText
+            }.joined(separator: "\n")
+        default: return block.plainText
+        }
     }
 
     func render(_ updated: RichDocument) -> (text: String, edits: [AIEditProposal.BlockChange]?) {

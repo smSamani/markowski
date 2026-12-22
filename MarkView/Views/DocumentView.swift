@@ -43,7 +43,7 @@ struct DocumentView: View {
     @State private var zoomPercent = 100
     private var zoomLevel: Double { Double(zoomPercent) / 100 }
     @State private var fontSize: CGFloat = 13
-    @State private var selectedText: String?
+    @State private var documentSelection: PromptContext?
     @State private var selectionRequest: PreviewSelectionRequest?
     @State private var refreshTrigger = UUID()
     @State private var proposalConflict: String?
@@ -113,7 +113,7 @@ struct DocumentView: View {
                             documentText: $document.text,
                             fileURL: fileURL,
                             fileExtension: fileExtension,
-                            externalSelectedText: selectedText,
+                            externalSelection: documentSelection,
                             selectionRequest: selectionRequest,
                             onApplyProposal: applyProposal,
                             onRevertProposal: revertProposal,
@@ -245,7 +245,7 @@ struct DocumentView: View {
             navigator.updateDocumentText(newText)
             schedulePersianScan()
         }
-        .onChange(of: selectedText) { _, _ in
+        .onChange(of: documentSelection) { _, _ in
             schedulePersianScan()
         }
         .onChange(of: showFormatSidebar) { _, shown in
@@ -294,10 +294,10 @@ struct DocumentView: View {
                         markdown: $document.text,
                         zoomLevel: zoomLevel,
                         onSelectionChange: { selection in
-                            selectedText = selection
+                            documentSelection = selection.map { PromptContext(source: .document, text: $0, fromEditor: true) }
                         },
                         onAssistantRequest: { selection in
-                            selectedText = selection
+                            documentSelection = PromptContext(source: .document, text: selection, fromEditor: true)
                             selectionRequest = PreviewSelectionRequest(action: .ask, text: selection)
                             if !showAISidebar {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.84, blendDuration: 0.08)) {
@@ -328,10 +328,10 @@ struct DocumentView: View {
                             NSWorkspace.shared.open(localURL)
                         },
                         onTextSelected: { selection in
-                            selectedText = selection
+                            documentSelection = selection.map { PromptContext(source: .document, text: $0) }
                         },
                         onSelectionAction: { action, text in
-                            selectedText = text
+                            documentSelection = PromptContext(source: .document, text: text)
                             selectionRequest = PreviewSelectionRequest(action: action, text: text)
                             if !showAISidebar {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.84, blendDuration: 0.08)) {
@@ -385,7 +385,7 @@ struct DocumentView: View {
                             zoomLevel: zoomLevel,
                             navigator: navigator,
                             onTextSelected: { selection in
-                                selectedText = selection
+                                documentSelection = selection.map { PromptContext(source: .document, text: $0) }
                             }
                         )
                     }
@@ -754,7 +754,7 @@ struct DocumentView: View {
             return (textView.selectedRange(), false)
         }
 
-        guard let selectedText, !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let selectedText = documentSelection?.text, !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return (NSRange(location: 0, length: 0), false)
         }
 

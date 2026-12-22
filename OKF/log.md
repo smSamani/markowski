@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-22
+
+* Mapped pinned Editor selections to their original Markdown for assistant edits, including selection-only requests. Kept unvalidated edit summaries out of the transcript and added regression coverage for Persian Mermaid proposals.
+
 ## 2026-12-09
 
 * Packaged the reviewed fixes for the stable 1.0.1 release.

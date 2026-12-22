@@ -281,13 +281,11 @@ final class AIService: ObservableObject {
         return Self.extractPartialContent(from: rawText)
     }
 
-    /// A `document_edit` streams a huge `updated_document` string that must not
-    /// be shown raw, which used to leave the sidebar on a bare "Thinking…" for
-    /// the whole rewrite. Say what is happening instead.
+    /// Show progress until validation, even when the model writes the summary first.
     var streamingProgressNote: String? {
         guard case .streaming(let rawText) = currentState else { return nil }
-        guard rawText.contains("\"updated_document\"") else { return nil }
-        return "Writing the updated document…"
+        guard rawText.contains("\"document_operations\"") || rawText.contains("\"document_edit\"") else { return nil }
+        return "Preparing proposed changes…"
     }
 
     func refreshModels() async {
@@ -329,7 +327,8 @@ final class AIService: ObservableObject {
         documentType: String,
         fileURL: URL?,
         images: [AIImageAttachment] = [],
-        selectionOnly: Bool = false
+        selectionOnly: Bool = false,
+        editorSelection: Bool = false
     ) -> Task<Void, Never>? {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         // An image on its own is a complete request — "what is this?" is
@@ -346,13 +345,18 @@ final class AIService: ObservableObject {
                 return nil
             }
             let bytes = Data(documentText.utf8)
-            let needle = Data(selectedText.utf8)
-            guard let range = bytes.range(of: needle), range == bytes.range(of: needle, options: .backwards) else {
+            let range: Range<Int>?
+            if editorSelection {
+                range = AIMarkdownSnapshot(documentText).editorRange(for: selectedText, selectionOnly: true)
+            } else {
+                range = bytes.uniqueRange(of: Data(selectedText.utf8))
+            }
+            guard let range else {
                 currentState = .failed(AIOperationError.selectionNotUnique.localizedDescription)
                 return nil
             }
             selectedRange = range
-            transmittedText = selectedText
+            transmittedText = String(decoding: bytes[range], as: UTF8.self)
         } else {
             selectedRange = nil
             transmittedText = documentText
@@ -447,6 +451,7 @@ final class AIService: ObservableObject {
                 snapshot: snapshot,
                 originalDocument: documentText,
                 selectedRange: selectedRange,
+                editorSelection: editorSelection,
                 handles: handles,
                 repairAttempt: 0
             )
@@ -474,6 +479,7 @@ final class AIService: ObservableObject {
         let snapshot: AIMarkdownSnapshot
         let originalDocument: String
         let selectedRange: Range<Int>?
+        let editorSelection: Bool
         let handles: AIBlockHandles
         /// How many times this request has been sent back to the model to fix
         /// operations that failed validation.
@@ -566,6 +572,7 @@ final class AIService: ObservableObject {
                 sourceDocumentID: request.sourceDocumentID,
                 snapshot: request.snapshot,
                 selectedRange: request.selectedRange,
+                editorSelection: request.editorSelection,
                 handles: request.handles,
                 canRepair: request.repairAttempt < Self.maximumRepairAttempts
             ) {
@@ -616,6 +623,7 @@ final class AIService: ObservableObject {
             snapshot: request.snapshot,
             originalDocument: request.originalDocument,
             selectedRange: request.selectedRange,
+            editorSelection: request.editorSelection,
             handles: request.handles,
             repairAttempt: request.repairAttempt + 1
         )
@@ -707,6 +715,7 @@ final class AIService: ObservableObject {
         sourceDocumentID: String,
         snapshot: AIMarkdownSnapshot,
         selectedRange: Range<Int>?,
+        editorSelection: Bool,
         handles: AIBlockHandles? = nil,
         canRepair: Bool = false
     ) -> String? {
@@ -734,13 +743,17 @@ final class AIService: ObservableObject {
         }
 
         func completeDocument(from proposed: String) throws -> String {
+            let completed: String
             if let selectedRange {
                 var bytes = Data(originalDocument.utf8)
                 bytes.replaceSubrange(selectedRange, with: proposed.utf8)
-                return String(decoding: bytes, as: UTF8.self)
+                completed = String(decoding: bytes, as: UTF8.self)
+            } else {
+                completed = try AIDocumentOperations.respectingSelection(selectedText, original: originalDocument,
+                    proposed: proposed, editorSnapshot: editorSelection ? snapshot : nil)
             }
-            return try AIDocumentOperations.respectingSelection(selectedText, original: originalDocument,
-                                                                 proposed: proposed)
+            guard !completed.utf8.elementsEqual(originalDocument.utf8) else { throw AIOperationError.empty }
+            return completed
         }
 
         switch type {
@@ -786,7 +799,6 @@ final class AIService: ObservableObject {
                 let detail = (error as? LocalizedError)?.errorDescription
                     ?? "The assistant's proposed change couldn't be applied."
                 if canRepair, (error as? AIOperationError) != .selectionNotUnique { return detail }
-                conversation.append(AIMessage(sender: .assistant, content: summary))
                 currentState = .failed(detail)
             }
 

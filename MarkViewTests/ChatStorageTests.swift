@@ -434,7 +434,7 @@ final class AIRepairLifecycleTests: XCTestCase {
     private let valid = #"{"type":"document_operations","operations":[{"op":"replaceBlock","block":"b1","markdown":"Edited"}]}"#
 
     private func runTurn(responses: [String], limit: Int, document: String = "Draft",
-                         selection: String? = nil, selectionOnly: Bool = false,
+                         selection: String? = nil, selectionOnly: Bool = false, editorSelection: Bool = false,
                          check: (AIService, ScriptedProvider, AIModel) -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -454,7 +454,8 @@ final class AIRepairLifecycleTests: XCTestCase {
         store.updatePolicy(policy)
         if selectionOnly { service.conversation = [AIMessage(sender: .user, content: "private-history")] }
         let task = try XCTUnwrap(service.sendMessage(prompt: "Edit", documentText: document,
-            selectedText: selection, documentType: "md", fileURL: nil, selectionOnly: selectionOnly))
+            selectedText: selection, documentType: "md", fileURL: nil, selectionOnly: selectionOnly,
+            editorSelection: editorSelection))
         await task.value
         check(service, provider, model)
     }
@@ -488,6 +489,51 @@ final class AIRepairLifecycleTests: XCTestCase {
 }
 
 extension AIRepairLifecycleTests {
+    func testEditorDiagramProposalWithAndWithoutSurroundingContext() async throws {
+        let chain = "**تماس ← پیگیری**"
+        let document = "private-before\n\n## نقطه شروع\n\n\(chain)\n\nprivate-after"
+        let selection = "نقطه شروع\nتماس ← پیگیری"
+        let diagram = "```mermaid\nflowchart TD\nA[تماس] --> B[پیگیری]\n```"
+        for only in [false, true] {
+            let handle = only ? "b2" : "b3"
+            let response = #"{"type":"document_operations","summary":"نمودار پیشنهادی","operations":[{"op":"replaceBlock","block":"\#(handle)","markdown":"```mermaid\nflowchart TD\nA[تماس] --> B[پیگیری]\n```"}]}"#
+            try await runTurn(responses: [invalid, response], limit: 4_000, document: document,
+                              selection: selection, selectionOnly: only, editorSelection: true) { service, provider, _ in
+                guard case .proposedEdit(let proposal) = service.currentState else { return XCTFail("Expected a proposal") }
+                XCTAssertEqual(proposal.originalDocument, document)
+                XCTAssertEqual(proposal.updatedDocument, document.replacingOccurrences(of: chain, with: diagram))
+                XCTAssertEqual(proposal.status, .pending)
+                XCTAssertEqual(service.conversation.last?.editProposal?.id, proposal.id)
+                XCTAssertEqual(provider.contexts.count, 2)
+                for context in provider.contexts {
+                    XCTAssertTrue(context.contains("[\(handle)]\n\(chain)"))
+                    XCTAssertEqual(context.contains("private-"), !only)
+                }
+            }
+        }
+    }
+
+    func testUnchangedRewriteDoesNotCreateAProposalOrClaimSuccess() async throws {
+        let response = #"{"type":"document_edit","summary":"Done","updated_document":"Draft"}"#
+        try await runTurn(responses: [response], limit: 2_000) { service, _, _ in
+            XCTAssertEqual(service.currentState, .failed(AIOperationError.empty.localizedDescription))
+            XCTAssertNil(service.activeProposal)
+            XCTAssertEqual(service.conversation.map(\.content), ["Edit"])
+        }
+    }
+
+    func testRejectedEditorEditNeverClaimsSuccess() async throws {
+        let response = #"{"type":"document_operations","summary":"نمودار اضافه شد","operations":[{"op":"replaceBlock","block":"b1","markdown":"Outside"}]}"#
+        try await runTurn(responses: [response, response], limit: 4_000,
+                          document: "Keep\n\n## نقطه شروع\n\n**تماس**", selection: "نقطه شروع\nتماس",
+                          editorSelection: true) { service, provider, _ in
+            XCTAssertEqual(service.currentState, .failed(AIOperationError.outsideSelection.localizedDescription))
+            XCTAssertNil(service.activeProposal)
+            XCTAssertEqual(provider.contexts.count, 2)
+            XCTAssertEqual(service.conversation.map(\.content), ["Edit"])
+        }
+    }
+
     func testSelectionOnlyRepairKeepsFullDocumentAndHistoryLocal() async throws {
         let original = "private-prefix\n\nمتن نمونه\n\nprivate-suffix"
         try await runTurn(responses: [invalid, valid], limit: 2_000, document: original,

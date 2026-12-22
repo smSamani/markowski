@@ -377,14 +377,12 @@ final class MarkViewTests: XCTestCase {
     }
 
     @MainActor
-    func testExtractPartialContentCoversEditSummaries() {
+    func testExtractPartialContentWaitsForEditValidation() {
         let chat = "{\"type\": \"chat_response\", \"content\": \"Hello **world**"
         XCTAssertEqual(AIService.extractPartialContent(from: chat), "Hello **world**")
 
-        // A document_edit has no "content" — its prose lives in "summary", and
-        // the sidebar showed nothing at all for rewrites without this.
         let edit = "{\"type\": \"document_edit\", \"summary\": \"Fixed two typos\", \"updated_document\": \"# Ti"
-        XCTAssertEqual(AIService.extractPartialContent(from: edit), "Fixed two typos")
+        XCTAssertEqual(AIService.extractPartialContent(from: edit), "")
 
         XCTAssertEqual(AIService.extractPartialContent(from: "{\"type\": \"document_edit\""), "")
     }
@@ -628,6 +626,15 @@ final class MarkViewTests: XCTestCase {
         textView.setSelectedRange(NSRange(location: 5, length: 1))
         coordinator.textViewDidChangeSelection(notification)
         XCTAssertEqual(captured, ["Hello"])
+    }
+
+    @MainActor
+    func testEditorSelectionMatchesTheActualCanvasProjection() throws {
+        let section = "## نقطه شروع\n\n**تماس ← پیگیری**\n\n- مشتری\n- [x] تماس"
+        let original = "قبل\n\n" + section + "\n\nبعد"
+        let selection = RichTextRenderer.attributedString(for: MarkdownDocumentParser.parse(section)).string
+        let range = try XCTUnwrap(AIMarkdownSnapshot(original).editorRange(for: selection))
+        XCTAssertEqual(Data(original.utf8)[range], Data(section.utf8))
     }
 
     func testPromptContextLabelsItsSource() {

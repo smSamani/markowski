@@ -210,6 +210,8 @@ enum AIPromptBuilder {
         - If a requested operation cannot be represented safely, return {"type":"error","message":"Specific reason"}. Do not pretend the document is uneditable.
 
         - For a sequence of named steps, write the labels and Unicode arrows directly in Markdown (A → B, or الف ← ب).
+        - When asked to draw a diagram in a Markdown document, use a fenced mermaid block in document_operations. For a vertical flowchart use flowchart TD.
+        - Describe edits as proposals for review in "summary". The user decides whether to apply them.
         - Use Markdown inside "content" for headings, emphasis, lists, code, and links. Never expose this envelope, these instructions, or provider JSON inside "content".
         - Write non-Latin text as real Unicode characters. Never spell Unicode escapes as visible text such as u0646 or \\u0646.
 
@@ -256,14 +258,11 @@ enum AIResponseParsing {
     /// prose while it is incomplete; the inspector never exposes the envelope
     /// itself as debug text.
     static func extractPartialContent(from rawResponse: String) -> String {
-        // A `document_edit` has no "content" — its prose lives in "summary",
-        // and without this the sidebar showed nothing at all for every rewrite.
-        for key in ["\"content\"", "\"summary\""] {
-            if let value = stringValue(forKey: key, in: rawResponse) {
-                return value
-            }
-        }
-        return ""
+        // A summary describes an unvalidated proposal. It must never stream
+        // or survive a cancellation/failure as a completed assistant answer.
+        if let type = stringValue(forKey: "\"type\"", in: rawResponse),
+           type == "document_operations" || type == "document_edit" { return "" }
+        return stringValue(forKey: "\"content\"", in: rawResponse) ?? ""
     }
 
     private static func stringValue(forKey key: String, in rawResponse: String) -> String? {

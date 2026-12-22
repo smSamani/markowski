@@ -168,6 +168,64 @@ final class AIOperationTests: XCTestCase {
         XCTAssertEqual(Array(changed.utf8), Array("__Title__\n\n\nمتن تازه".utf8))
     }
 
+    func testEditorSectionCanReplaceBoldPersianChainWithMermaid() throws {
+        let prefix = "\u{FEFF}__قبل__ 👋\r\n\r\n\r\n"
+        let suffix = "\r\n\r\n## بعد\r\n"
+        let section = "## نقطه شروع\r\n\r\nزنجیرهٔ پیشنهادی\r\n\r\n**تماس ← پیگیری**"
+        let original = prefix + section + suffix
+        let snapshot = AIMarkdownSnapshot(original)
+        let selection = "نقطه شروع\nزنجیرهٔ پیشنهادی\nتماس ← پیگیری"
+        let diagram = "```mermaid\nflowchart TD\nA[تماس] --> B[پیگیری]\n```"
+        let operations = try AIDocumentOperations.decode(
+            [["op": "replaceBlock", "block": "b4", "markdown": diagram]],
+            handles: AIBlockHandles(document: snapshot.document))
+        let updated = try snapshot.document.applying(operations, normalizing: false)
+        let result = try AIDocumentOperations.respectingSelection(selection, original: original,
+            proposed: snapshot.render(updated).text, editorSnapshot: snapshot)
+        let expected = original.replacingOccurrences(of: "**تماس ← پیگیری**",
+            with: diagram.replacingOccurrences(of: "\n", with: "\r\n"))
+        XCTAssertEqual(Data(result.utf8), Data(expected.utf8))
+        XCTAssertThrowsError(try AIDocumentOperations.respectingSelection(selection, original: original,
+            proposed: result + "!", editorSnapshot: snapshot)) {
+            XCTAssertEqual($0 as? AIOperationError, .outsideSelection)
+        }
+    }
+
+    func testEditorSelectionRejectsDuplicateVisibleTextAndDoesNotExpandPartialBlocks() throws {
+        let repeated = "## نقطه شروع\n\n**تماس**\n\nنقطه شروع\nتماس"
+        XCTAssertThrowsError(try AIDocumentOperations.respectingSelection("نقطه شروع\nتماس",
+            original: repeated, proposed: repeated + "!", editorSnapshot: AIMarkdownSnapshot(repeated))) {
+            XCTAssertEqual($0 as? AIOperationError, .selectionNotUnique)
+        }
+        let original = "قبل **متن من** بعد"
+        let snapshot = AIMarkdownSnapshot(original)
+        let proposed = "قبل **تازه** بعد"
+        XCTAssertEqual(try AIDocumentOperations.respectingSelection("متن من", original: original,
+            proposed: proposed, editorSnapshot: snapshot), proposed)
+        XCTAssertThrowsError(try AIDocumentOperations.respectingSelection("متن من", original: original,
+            proposed: "تازه", editorSnapshot: snapshot))
+        XCTAssertThrowsError(try AIDocumentOperations.respectingSelection("متن من", original: "**متن من**",
+            proposed: "تازه"))
+    }
+
+    func testEditorExcerptDoesNotExposeHiddenDataOrTargetALinkDestination() throws {
+        let snapshot = AIMarkdownSnapshot("## Title\n\n[**click** here](private)")
+        XCTAssertNil(snapshot.editorRange(for: "Title\nclick here", selectionOnly: true))
+        XCTAssertNotNil(snapshot.editorRange(for: "click", selectionOnly: true))
+        let partial = AIMarkdownSnapshot("See [**click** here](click here)")
+        XCTAssertNil(partial.editorRange(for: "click here"))
+        XCTAssertNil(AIMarkdownSnapshot("```secret\ncode\n```").editorRange(for: "code", selectionOnly: true))
+        XCTAssertNil(AIMarkdownSnapshot("New").editorRange(for: "Stale"))
+    }
+
+    func testUnvalidatedEditSummaryDoesNotStreamAsAnAnswer() {
+        for type in ["document_edit", "document_operations"] {
+            let raw = #"{"type":"\#(type)","summary":"نمودار اضافه شد""#
+            XCTAssertEqual(AIResponseParsing.extractPartialContent(from: raw), "")
+            XCTAssertEqual(AIResponseParsing.extractPartialContent(from: raw + #", "content":"Done""#), "")
+        }
+    }
+
     func testSelectedEditRejectsAmbiguousMissingOrExpandedTargets() {
         for (selection, original, proposed) in [
             ("same", "same then same", "one then same"), ("absent", "one", "two"),

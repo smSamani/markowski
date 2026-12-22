@@ -32,9 +32,13 @@ request would actually use — not on whichever provider was toggled last.
 # Pinned prompt context
 
 `PromptContext` is the one concept behind "ask about this", from either
-source — `.document` (the preview or the source editor) or `.reply`
+source — `.document` (Editor, Preview or Source) or `.reply`
 (text selected inside one of Markowski's own answers, which is why chat
 Markdown is rendered with `SelectableMarkdownText`).
+
+The context records whether the text came from Editor. Both a normal selection
+and Ask Markowski keep that origin when the user switches to Source. The
+service can then resolve the visible passage against the Markdown snapshot.
 
 It is **pinned**: it survives the underlying selection collapsing, and is
 cleared only by its own ✕, or replaced by the next selection. This is the

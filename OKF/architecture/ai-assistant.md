@@ -113,10 +113,11 @@ idle → preparing → thinking → streaming(text) → validating → proposedE
 
 Streamed text is parsed incrementally by
 `AIService.extractPartialContent` so the [AIAssistantSidebar](/views/ai-assistant-sidebar.md)
-can render partial Markdown while a response is still arriving. Prose
-that already arrived is committed to the conversation even when the
-request ends in `.cancelled` or `.failed`, so stopping a response never
-erases what was on screen.
+can render partial Markdown while a response is still arriving. Partial chat
+answers survive cancellation and failure. An edit summary enters the
+conversation only after the proposal passes validation. Pinned Editor
+selections use [the snapshot's source spans](/components/ai-document-operations.md)
+to constrain the change even when Markdown syntax is hidden on the canvas.
 
 Failures carry the provider's own words: a non-200 becomes an
 `AIProviderError.httpStatus` holding the status and the API's `error.message`,

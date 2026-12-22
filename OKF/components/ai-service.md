@@ -60,13 +60,12 @@ use when it has no key, which is what the sidebar gates on.
 in-flight `.streaming(text:)` state via
 `AIService.extractPartialContent`, so [AIAssistantSidebar](/views/ai-assistant-sidebar.md)
 can render incremental Markdown instead of raw provider-specific
-streaming chunks. It reads `"content"` and — for a `document_edit`, which
-has no `content` — `"summary"`. Because the rest of an edit is one huge
-`updated_document` string that can't be shown raw,
-`streamingProgressNote` tells the sidebar to say the document is being
-written instead of leaving a motionless "Thinking…".
+streaming chunks. It reads chat `content`. During edits, `streamingProgressNote`
+reports that a proposal is being prepared. The model's `summary` appears only
+alongside a validated proposal that changes the document. A failed operation,
+including a failed repair, leaves the error in the request state.
 
-# Nothing streamed is thrown away
+# Preserving partial answers
 
 `commitPartialResponse` appends whatever prose already arrived to the
 conversation before entering `.cancelled` or `.failed`, so stopping a
@@ -95,6 +94,6 @@ Superseding a request or changing the active chat invalidates its generation. A 
 
 A failed operation batch can be repaired once. The request keeps its captured document ID, baseline, selection, provider and handles. Both attempts share one task, so Stop or a session change covers either. Usage with provider evidence or partial output is recorded on exit. A repair is budgeted again before it starts. Test fixtures can inject providers, credentials and an isolated usage store.
 
-In selection-only mode the service validates an exact, unique UTF-8 range before sending. Only the excerpt is indexed for block handles and sent with the current prompt. The initial history is empty. A repair can refer to that attempt. The complete baseline stays on the device for Apply and Revert.
+In selection-only mode the service validates an exact, unique UTF-8 range before sending. For an Editor selection, the range comes from the visible text and the parser's source spans. Only the corresponding Markdown excerpt is indexed for block handles and sent with the current prompt. The service refuses a mapped excerpt that would include hidden data such as link destinations. The initial history is empty. A repair can refer to that attempt. The complete baseline stays on the device for Apply and Revert.
 
 Request preparation builds the Markdown snapshot and handle listing off the main actor. Operation proposals reuse original source bytes for surviving untouched blocks and gap bytes for surviving boundaries. Independent block replacements retain selectable patches in the saved proposal. Structural changes and edits that require a shared separator are reviewed together.

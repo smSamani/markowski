@@ -143,6 +143,7 @@ struct PromptContext: Equatable {
 
     let source: Source
     let text: String
+    var fromEditor = false
 
     var characterCount: Int { text.count }
 }
@@ -154,7 +155,7 @@ struct AIAssistantSidebar: View {
     let fileURL: URL?
     let fileExtension: String
 
-    var externalSelectedText: String?
+    var externalSelection: PromptContext?
     var selectionRequest: PreviewSelectionRequest?
     let onApplyProposal: (AIEditProposal) -> Void
     let onRevertProposal: (AIEditProposal) -> Void
@@ -268,8 +269,9 @@ struct AIAssistantSidebar: View {
             lastPrompt = ""
             pinnedContext = nil
         }
-        .onChange(of: externalSelectedText) { _, newValue in
-            pinContext(from: newValue, source: .document)
+        .onChange(of: externalSelection, initial: true) { _, selection in
+            guard let selection else { return }
+            pinContext(from: selection.text, source: .document, fromEditor: selection.fromEditor)
         }
         .onChange(of: selectionRequest) { _, request in
             guard let request else { return }
@@ -969,11 +971,11 @@ struct AIAssistantSidebar: View {
     }
 
     @discardableResult
-    private func pinContext(from text: String?, source: PromptContext.Source) -> PromptContext? {
+    private func pinContext(from text: String?, source: PromptContext.Source, fromEditor: Bool = false) -> PromptContext? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
-        let context = PromptContext(source: source, text: trimmed)
+        let context = PromptContext(source: source, text: trimmed, fromEditor: fromEditor)
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             pinnedContext = context
         }
@@ -983,7 +985,7 @@ struct AIAssistantSidebar: View {
     private func handle(_ request: PreviewSelectionRequest) {
         // Pass the context along explicitly rather than reading the `@State`
         // back in the same event.
-        let context = pinContext(from: request.text, source: .document)
+        let context = pinContext(from: request.text, source: .document, fromEditor: externalSelection?.fromEditor == true)
 
         switch request.action {
         case .ask:
@@ -1723,7 +1725,8 @@ struct AIAssistantSidebar: View {
             documentType: fileExtension,
             fileURL: fileURL,
             images: images,
-            selectionOnly: selectionOnly
+            selectionOnly: selectionOnly,
+            editorSelection: effectiveContext?.fromEditor == true
         )
     }
 
